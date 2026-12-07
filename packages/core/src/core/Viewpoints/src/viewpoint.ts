@@ -139,10 +139,10 @@ export class Viewpoint {
    * @param value - The new position for the viewpoint's camera.
    */
   set position(value: THREE.Vector3) {
-    const position = value.clone();
-
+    // The camera is stored relative to the base coordination matrix (the
+    // getter applies it), so store the world value without it.
     const fragments = this._components.get(FragmentsManager);
-    value
+    const position = value
       .clone()
       .applyMatrix4(fragments.baseCoordinationMatrix.clone().invert());
 

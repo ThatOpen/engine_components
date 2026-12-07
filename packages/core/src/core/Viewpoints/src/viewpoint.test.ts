@@ -112,6 +112,31 @@ describe("Viewpoint snapshots (#858)", () => {
   });
 });
 
+describe("Viewpoint position and the base coordination matrix (#862)", () => {
+  let components: Components;
+
+  beforeEach(() => {
+    components = new OBC.Components();
+  });
+
+  afterEach(() => {
+    components.dispose();
+  });
+
+  it("reads back the position it was given", () => {
+    const fragments = components.get(OBC.FragmentsManager);
+    fragments.baseCoordinationMatrix.makeTranslation(-12.96, -6.2, -16.07);
+    const viewpoint = components.get(OBC.Viewpoints).create();
+    viewpoint.position = new THREE.Vector3(5, 5, 5);
+    const { x, y, z } = viewpoint.position;
+    expect(x).toBeCloseTo(5);
+    expect(y).toBeCloseTo(5);
+    expect(z).toBeCloseTo(5);
+    // Stored relative to the base matrix, like updateCamera() does.
+    expect(viewpoint.camera.camera_view_point.x).toBeCloseTo(17.96);
+  });
+});
+
 describe("Viewpoint projection settings (#850)", () => {
   let components: Components;
   let viewpoints: InstanceType<typeof OBC.Viewpoints>;
