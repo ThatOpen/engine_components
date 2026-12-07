@@ -767,6 +767,18 @@ export class Postproduction {
     }
     if (this._aoPass) {
       this._aoPass.camera = camera;
+      // GTAO decides the projection once, in its constructor: kept in step with the camera it now renders (#880).
+      const gtao = (this._aoPass as any).gtaoMaterial as THREE.ShaderMaterial | undefined;
+      const perspective = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0;
+      if (gtao?.defines && gtao.defines.PERSPECTIVE_CAMERA !== perspective) {
+        gtao.defines.PERSPECTIVE_CAMERA = perspective;
+        gtao.needsUpdate = true;
+      }
+    }
+    // The gloss buffer too: left on the previous camera, it drew a ghost outline of the model after a
+    // projection change (#880).
+    if (this._glossPass) {
+      this._glossPass.renderCamera = camera;
     }
   }
 
