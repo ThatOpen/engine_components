@@ -44,6 +44,15 @@ interface OutlineGroupState {
    * never settles with itself.
    */
   update?: Promise<void>;
+  /** Syncs in flight: map changes and tile re-syncs alike. */
+  inFlight: number;
+  /**
+   * A tile streamed in or out while a sync was in flight. Tile events never
+   * change the map, so they do not bump {@link revision} (that would hold
+   * back callers for as long as tiles stream); they mark the group dirty and
+   * exactly one more sync runs once none is in flight.
+   */
+  dirty: boolean;
   activeStyles: Set<string>;
   styleCallbacks: {
     [style: string]: {
@@ -431,6 +440,8 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
       map: {},
       attached: new Map(),
       revision: 0,
+      inFlight: 0,
+      dirty: false,
       activeStyles: new Set(),
       styleCallbacks: {},
     };
@@ -514,22 +525,58 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
   /**
    * Brings the group's proxies in line with its map.
    *
-   * Requests arrive from many places at once — adding or removing items,
-   * highlighter styles, and every tile a model streams in or evicts — so each
-   * request supersedes the update still running: only the latest applies its
-   * result. A superseded request settles with the one that replaced it, so
+   * Requests arrive from many places at once (adding or removing items,
+   * highlighter styles), so each request supersedes the update still running:
+   * only the latest applies its result. Tiles streaming in or out do not come
+   * through here: they go through {@link refreshGroup}, which supersedes
+   * nothing. A superseded request settles with the one that replaced it, so
    * callers awaiting it resume once the outline reflects their change.
    */
   private updateGroup(name: string): Promise<void> {
     const state = this.ensureGroup(name);
     const revision = ++state.revision;
-    state.update = this.syncGroup(name, state, revision)
+    state.update = this.trackSync(name, state, revision)
       .catch((error) => {
         // A superseded update's failure is moot: none of its result would apply.
         if (state.revision === revision) throw error;
       })
       .then(() => (state.revision === revision ? undefined : state.update));
     return state.update;
+  }
+
+  /**
+   * A tile of one of the group's models streamed in or out. The map is
+   * unchanged, so this supersedes nothing: it re-syncs at the current
+   * revision, or, while a sync is in flight, asks for one more after it.
+   */
+  private refreshGroup(name: string) {
+    const state = this._groups.get(name);
+    if (!state) return;
+    if (state.inFlight > 0) {
+      state.dirty = true;
+      return;
+    }
+    this.trackSync(name, state, state.revision).catch(() => undefined);
+  }
+
+  /** Runs {@link syncGroup}, counting it in flight; then runs a pending refresh. */
+  private trackSync(name: string, state: OutlineGroupState, revision: number) {
+    state.inFlight++;
+    // A sync started now reads every tile as it is.
+    state.dirty = false;
+    const sync = this.syncGroup(name, state, revision);
+    const settle = () => {
+      state.inFlight--;
+      if (
+        state.dirty &&
+        state.inFlight === 0 &&
+        this._groups.get(name) === state
+      ) {
+        this.refreshGroup(name);
+      }
+    };
+    sync.then(settle, settle);
+    return sync;
   }
 
   /**
@@ -672,6 +719,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
   private detachAll(state: OutlineGroupState, group = DEFAULT_GROUP) {
     state.revision++;
     state.update = undefined;
+    state.dirty = false;
     // The world can be disposed on its own, which leaves its renderer `null`
     // and nothing to detach from.
     if (!this.world?.renderer) {
@@ -734,9 +782,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     // Cheap for groups that don't reference it.
     for (const [groupName, state] of this._groups) {
       const localIds = state.map[modelId];
-      if (localIds && localIds.size > 0) {
-        this.updateGroup(groupName).catch(() => undefined);
-      }
+      if (localIds && localIds.size > 0) this.refreshGroup(groupName);
     }
   }
 

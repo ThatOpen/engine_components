@@ -143,4 +143,39 @@ describe("Outliner", () => {
     const state = (outliner as any)._groups.get("g");
     expect(state.attached.get("m").size).toBe(0);
   });
+
+  it("an add settles while tiles keep streaming (#837)", async () => {
+    const { outliner, answer } = setup();
+    outliner.create("g");
+    let settled = false;
+    const done = outliner.addItems({ m: new Set([1]) }, "g").then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A tile streams in while the query is in the worker.
+    (outliner as any).resyncModel("m");
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(true);
+    await done;
+  });
+
+  it("asks once more after a sync, however many tiles stream during it (#837)", async () => {
+    const t = setup();
+    const { outliner, answer } = t;
+    outliner.create("g");
+    const queries = () => (outliner as any)._groups.get("g").inFlight;
+    const done = outliner.addItems({ m: new Set([1]) }, "g");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 10; i++) (outliner as any).resyncModel("m");
+    expect(queries()).toBe(1);
+    answer();
+    await done;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The one follow-up.
+    expect(queries()).toBe(1);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(queries()).toBe(0);
+  });
 });
