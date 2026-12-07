@@ -372,17 +372,21 @@ export class ClipEdges implements OBC.Disposable {
 
     const fragments = this._components.get(OBC.FragmentsManager);
 
+    // The models still run in parallel; awaiting them all lets `update()`
+    // resolve once the sections are really there (#873).
+    const updates: Promise<void>[] = [];
     if (modelIdMap) {
       for (const [modelId, localIds] of Object.entries(modelIdMap)) {
         const model = fragments.list.get(modelId);
         if (!model) continue;
-        this.updateMeshes(modelId, styleName, [...localIds]);
+        updates.push(this.updateMeshes(modelId, styleName, [...localIds]));
       }
     } else {
       for (const [modelId] of fragments.list) {
-        this.updateMeshes(modelId, styleName);
+        updates.push(this.updateMeshes(modelId, styleName));
       }
     }
+    await Promise.all(updates);
   }
 
   /**
@@ -393,10 +397,12 @@ export class ClipEdges implements OBC.Disposable {
    * @returns A promise that resolves when the update process is complete.
    */
   async update(groups?: string[]) {
+    const updates: Promise<void>[] = [];
     for (const [group, { data, style: styleName }] of this.items) {
       if (groups && !groups.includes(group)) continue;
-      this.create(styleName, data);
+      updates.push(this.create(styleName, data));
     }
+    await Promise.all(updates);
   }
 
   /** {@link OBC.Disposable.dispose} */
