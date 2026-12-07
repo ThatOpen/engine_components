@@ -61,7 +61,7 @@
     "web-ifc": "0.0.77"
   },
   "dependencies": {
-    "fast-xml-parser": "5.7.2",
+    "fast-xml-parser": "5.12.1",
     "jszip": "3.10.1",
     "three-mesh-bvh": "0.9.9"
   },
