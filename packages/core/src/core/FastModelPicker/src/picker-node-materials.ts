@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { threeWebGPU } from "../../../utils/three-webgpu";
 
 /**
  * The picker's encoder materials for a WebGPU renderer: TSL twins of the
@@ -33,8 +34,8 @@ import * as THREE from "three";
  */
 
 function tsl() {
-  const T = (THREE as any).TSL;
-  if (!T || typeof (THREE as any).NodeMaterial !== "function") {
+  const T = threeWebGPU.TSL;
+  if (!T || typeof threeWebGPU.NodeMaterial !== "function") {
     throw new Error(
       "picker-node-materials: WebGPU only. The application must resolve " +
         '`three` to `three/webgpu` (see SimpleRenderer\'s `mode: "webgpu"`).',
@@ -44,7 +45,7 @@ function tsl() {
 }
 
 function newBase(): any {
-  const material = new (THREE as any).NodeMaterial();
+  const material = new threeWebGPU.NodeMaterial();
   material.side = THREE.DoubleSide;
   return material;
 }

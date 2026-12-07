@@ -15,6 +15,11 @@ import {
 // NAMED import of those would be undefined under the classic build, and a
 // static `class extends` of it would crash this module on load there.
 import * as THREE_NS from 'three';
+// Read through `Object()`: bundlers check a static `THREE_NS.NodeMaterial`
+// against the exports of the `three` they resolved and reject the build with
+// the classic one (#847). As a plain value nothing is checked; at runtime it
+// is the same namespace object.
+const THREE_WEBGPU = Object( THREE_NS );
 
 // RGBA8 ID encoding - supports up to 16,777,215 objects (2^24 - 1)
 // ID 0 is valid, background is indicated by alpha = 0
@@ -364,11 +369,11 @@ class IDMaterial extends ShaderMaterial {
 // encodeId, same NoBlending and DoubleSide.
 function newIdNodeMaterial() {
 
-	const material = new THREE_NS.NodeMaterial();
+	const material = new THREE_WEBGPU.NodeMaterial();
 	material.blending = NoBlending;
 	material.side = DoubleSide;
 
-	const objectId = THREE_NS.TSL.uniform( new Vector4() );
+	const objectId = THREE_WEBGPU.TSL.uniform( new Vector4() );
 	material.fragmentNode = objectId;
 	material.uniforms = { objectId };
 
