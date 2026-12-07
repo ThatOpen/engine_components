@@ -1345,9 +1345,19 @@ export class FastModelPicker implements Disposable {
       _camera,
       _geometry,
       object,
+      group,
     ) => {
       material.uniforms.modelByte.value = this._meshBytes.get(object) ?? 0;
       material.uniformsNeedUpdate = true;
+      // The pick pass sees what the colour pass draws (#879): the faces it culls and the coplanar face it pushes
+      // forward with polygon offset. Copied from the material the mesh is drawn with, per draw (three reads them after
+      // `onBeforeRender`). The normal is flipped with `gl_FrontFacing`, so double-sided meshes keep working.
+      const drawn = (object as THREE.Mesh).material;
+      const own = (Array.isArray(drawn) ? drawn[(group as unknown as { materialIndex?: number } | null)?.materialIndex ?? 0] : drawn) as THREE.Material | undefined;
+      material.side = own?.side ?? THREE.FrontSide;
+      material.polygonOffset = !!own?.polygonOffset;
+      material.polygonOffsetFactor = own?.polygonOffsetFactor ?? 0;
+      material.polygonOffsetUnits = own?.polygonOffsetUnits ?? 0;
     };
 
     return material;
