@@ -13,6 +13,8 @@ export class GlossPass extends Pass {
   resolution: THREE.Vector2;
   renderScene: THREE.Scene;
   renderCamera: THREE.Camera;
+
+  private readonly _clearColor = new THREE.Color();
   fsQuad: FullScreenQuad;
   glossOverrideMaterial: THREE.ShaderMaterial;
 
@@ -128,9 +130,15 @@ export class GlossPass extends Pass {
     const previousBackground = this.renderScene.background;
     this.renderScene.background = null;
 
+    // Cleared to alpha 0, so the composite can tell the pixels with geometry (the override material writes
+    // alpha 1) from the background, which keeps its colour (#881: minGloss darkened every empty pixel).
+    const previousClearColor = renderer.getClearColor(this._clearColor);
+    const previousClearAlpha = renderer.getClearAlpha();
+    renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(this.glossBuffer);
     this.renderScene.overrideMaterial = this.glossOverrideMaterial;
     renderer.render(this.renderScene, this.renderCamera);
+    renderer.setClearColor(previousClearColor, previousClearAlpha);
 
     this.renderScene.overrideMaterial = previousOverrideMaterial;
     this.renderScene.background = previousBackground;
@@ -181,9 +189,12 @@ export class GlossPass extends Pass {
 
       void main() {
         vec4 sceneColor = getValue(sceneColorBuffer, 0, 0);
+        vec4 glossSample = getValue(glossBuffer, 0, 0);
+        // No geometry here: the background keeps its colour.
+        if (glossSample.a < 0.5) { gl_FragColor = sceneColor; return; }
         
         // Apply gloss effect
-        vec3 gloss = getValue(glossBuffer, 0, 0).xyz;
+        vec3 gloss = glossSample.xyz;
         // Prevent the gloss from being zero, which would break normalize() later
         gloss = max(gloss, vec3(0.001));
         
