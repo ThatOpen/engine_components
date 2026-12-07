@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import * as OBC from "@thatopen/components";
+import { outlineIndex } from "../core/PostproductionRenderer/src/outline-index";
 import { Volume } from "./volume";
 import { MeasureMark } from "./measure-mark";
 
@@ -184,7 +185,9 @@ export class MeasureVolume {
     const sourceGeom = tile.geometry as THREE.BufferGeometry;
     const proxyGeom = new THREE.BufferGeometry();
     proxyGeom.attributes = sourceGeom.attributes;
-    if (sourceGeom.index) proxyGeom.setIndex(sourceGeom.index);
+    // Draw chunks address the full index; a tile may draw from a compacted one (`userData.fullIndex`), #886.
+    const index = outlineIndex(sourceGeom);
+    if (index) proxyGeom.setIndex(index);
     proxyGeom.boundingBox = sourceGeom.boundingBox;
     proxyGeom.boundingSphere = sourceGeom.boundingSphere;
 
