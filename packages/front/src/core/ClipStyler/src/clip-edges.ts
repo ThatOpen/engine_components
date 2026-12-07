@@ -24,6 +24,25 @@ export class ClipEdges implements OBC.Disposable {
    */
   private _clipperUnlisten: (() => void)[] = [];
 
+  /** Detaches the FragmentsManager model-removal listener, once attached. */
+  private _modelsUnlisten: (() => void) | null = null;
+
+  /**
+   * Drops the section meshes of a model removed from the FragmentsManager,
+   * so they leave the scene and release their geometry and material
+   * clones (#877).
+   */
+  private _onModelDeleted = (modelId: string) => {
+    const modelStyles = this._modelStyleGeometries.get(modelId);
+    if (!modelStyles) return;
+    const disposer = this._components.get(OBC.Disposer);
+    for (const [, { edges, fills }] of modelStyles) {
+      if (edges) disposer.destroy(edges, true, true);
+      if (fills) disposer.destroy(fills, true, true);
+    }
+    this._modelStyleGeometries.delete(modelId);
+  };
+
   readonly onDisposed = new OBC.Event<undefined>();
 
   /**
@@ -231,13 +250,17 @@ export class ClipEdges implements OBC.Disposable {
 
     const { linesMaterial, fillsMaterial } = style;
 
-    let modelStyles = this._modelStyleGeometries.get(modelId);
-    if (!modelStyles) {
-      modelStyles = new DataMap();
-      this._modelStyleGeometries.set(modelId, modelStyles);
+    // Attached on the first section: by then the FragmentsManager is
+    // initialized, since it gave us a model.
+    if (!this._modelsUnlisten && !this._disposed) {
+      fragments.list.onItemDeleted.add(this._onModelDeleted);
+      this._modelsUnlisten = () =>
+        fragments.list.onItemDeleted.remove(this._onModelDeleted);
     }
 
-    let styleGeometries = modelStyles.get(styleName);
+    let styleGeometries = this._modelStyleGeometries
+      .get(modelId)
+      ?.get(styleName);
     if (!styleGeometries) {
       // Each ClipEdges renders with its own *clones* of the style's
       // materials, never with the shared originals:
@@ -285,14 +308,23 @@ export class ClipEdges implements OBC.Disposable {
         this.three.add(fills);
       }
 
-      if (this._disposed) {
-        // Disposed while awaiting the coordination matrix: these meshes are
-        // in no map, so release them here (#876).
+      // While awaiting the coordination matrix this instance may have been
+      // disposed (#876), the model removed (#877), or another call for the
+      // same model and style may have stored its meshes first. These new
+      // meshes are in no map yet, so release them here.
+      const removed = fragments.list.get(modelId) !== model;
+      let modelStyles = this._modelStyleGeometries.get(modelId);
+      const stored = modelStyles?.get(styleName);
+      if (this._disposed || removed || stored) {
         if (edges) disposer.destroy(edges, true, true);
         if (fills) disposer.destroy(fills, true, true);
-        return null;
+        return this._disposed || removed ? null : stored!;
       }
 
+      if (!modelStyles) {
+        modelStyles = new DataMap();
+        this._modelStyleGeometries.set(modelId, modelStyles);
+      }
       styleGeometries = { edges, fills };
       modelStyles.set(styleName, styleGeometries);
     }
@@ -338,7 +370,8 @@ export class ClipEdges implements OBC.Disposable {
 
     if (this._disposed) return;
     const section = await model.getSection(plane, localIds);
-    if (this._disposed) return;
+    // Dropped if the model was removed meanwhile (#877).
+    if (this._disposed || fragments.list.get(modelId) !== model) return;
     const { buffer, index, fillsIndices } = section;
 
     const meshes = await this.getStyleMeshes(modelId, styleName);
@@ -438,6 +471,8 @@ export class ClipEdges implements OBC.Disposable {
     this._modelStyleGeometries.clear();
     for (const off of this._clipperUnlisten) off();
     this._clipperUnlisten.length = 0;
+    this._modelsUnlisten?.();
+    this._modelsUnlisten = null;
     // Unsubscribe from the renderer's clipping-planes event.
     this.world = null;
     this.items.clear();
