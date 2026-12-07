@@ -45,8 +45,17 @@ export enum HovererMode {
 export class Hoverer extends OBC.Component implements OBC.Disposable {
   static uuid = "26fbd870-b1b2-4b71-b747-4063d484de1b" as const;
 
+  /** Fires once a hover shows: after its proxies are attached. */
   readonly onHoverStarted = new OBC.Event<Hoverer>();
+  /**
+   * Fires once per {@link onHoverStarted}, when that hover really ends:
+   * after the fade-out, at once without fade, when the cursor moves onto
+   * another item, or on {@link clear}.
+   */
   readonly onHoverEnded = new OBC.Event<Hoverer>();
+
+  /** Whether {@link onHoverStarted} fired and its end has not yet. */
+  private _hoverShown = false;
   readonly onDisposed = new OBC.Event();
 
   /**
@@ -269,6 +278,7 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
     this._nullPicks = 0;
     this._fadeAnimation = null;
     this.detachAll();
+    this.endHover();
   }
 
   /** {@link Disposable.dispose} */
@@ -345,6 +355,7 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
       // Bumping the generation invalidates any in-flight chunks fetch
       // from the previous hover.
       this.detachAll();
+      this.endHover();
       this._current = result;
       this._hoverGen += 1;
       await this.attachForCurrent(this._hoverGen);
@@ -361,6 +372,7 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
     if (this._proxies.size === 0) return;
     if (!this.fade || !this.material.transparent) {
       this.detachAll();
+      this.endHover();
       return;
     }
     // Animate the existing proxies' shared material from current
@@ -416,12 +428,12 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
         duration: this.fadeDuration,
         fadeIn: true,
       };
-      this.onHoverStarted.trigger(this);
+      this.startHover();
       this.animate();
     } else {
       // No fade: jump straight to full opacity.
       this.material.opacity = maxOpacity;
-      this.onHoverStarted.trigger(this);
+      this.startHover();
     }
   }
 
@@ -639,9 +651,23 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
     if (progress < 1) {
       requestAnimationFrame(this.animate);
     } else {
-      if (!fadeIn) this.detachAll();
       this._fadeAnimation = null;
-      this.onHoverEnded.trigger(this);
+      // The end of a fade-in is not the end of the hover.
+      if (!fadeIn) {
+        this.detachAll();
+        this.endHover();
+      }
     }
   };
+
+  private startHover() {
+    this._hoverShown = true;
+    this.onHoverStarted.trigger(this);
+  }
+
+  private endHover() {
+    if (!this._hoverShown) return;
+    this._hoverShown = false;
+    this.onHoverEnded.trigger(this);
+  }
 }
