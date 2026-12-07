@@ -34,6 +34,9 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
 
   private _visible = true;
 
+  /** Linked edges hidden because their clipping plane is disabled (#878). */
+  private _planeDisabled = new Set<ClipEdges>();
+
   /**
    * Gets the visibility state of the edges.
    */
@@ -48,7 +51,7 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
   set visible(active: boolean) {
     this._visible = active;
     for (const [, edges] of this.list) {
-      edges.visible = active;
+      edges.visible = active && !this._planeDisabled.has(edges);
     }
   }
 
@@ -141,7 +144,32 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
     if (link) {
       clippingPlane.onDraggingEnded.add(() => edges.update());
       clippingPlane.onDisposed.add(() => edges.dispose());
-      // TODO: Add here the visibility toggle based on clippingPlane.visible chanages
+      // Follow the plane's enabled state: a disabled plane no longer cuts
+      // the model, so its section hides, and it shows again with a fresh
+      // update when the plane is enabled (#878). The plane reports its
+      // changes through `clipper.list.onItemUpdated`.
+      let enabled = clippingPlane.enabled;
+      const onPlaneUpdated = ({ value }: { value: OBC.SimplePlane }) => {
+        if (value !== clippingPlane || value.enabled === enabled) return;
+        enabled = value.enabled;
+        if (enabled) {
+          this._planeDisabled.delete(edges);
+          edges.visible = this._visible;
+          edges.update();
+        } else {
+          this._planeDisabled.add(edges);
+          edges.visible = false;
+        }
+      };
+      clipper.list.onItemUpdated.add(onPlaneUpdated);
+      if (!enabled) {
+        this._planeDisabled.add(edges);
+        edges.visible = false;
+      }
+      edges.onDisposed.add(() => {
+        clipper.list.onItemUpdated.remove(onPlaneUpdated);
+        this._planeDisabled.delete(edges);
+      });
     }
     return edges;
   }
