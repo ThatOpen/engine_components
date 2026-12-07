@@ -527,18 +527,7 @@ export class Viewpoint {
       this._exactProjection = true;
 
       if (takeSnapshot) {
-        const manager = this._components.get(Viewpoints);
-        const canvas = renderer.three.domElement;
-        renderer.three.render(this.world!.scene.three, camera.three);
-        canvas.toBlob(async (blob) => {
-          if (blob) {
-            const data = await blob.arrayBuffer();
-            const buffer = new Uint8Array(data);
-            manager.snapshots.set(this.guid, buffer);
-          }
-          this.notifyUpdate();
-          resolve(true);
-        });
+        this.captureSnapshot(resolve);
       } else {
         this.notifyUpdate();
         resolve(true);
@@ -556,14 +545,28 @@ export class Viewpoint {
         return;
       }
 
-      const { camera, renderer } = this.world;
+      const { renderer } = this.world;
       if (!renderer) {
         throw new Error("Viewpoint: the world needs to have a renderer!");
       }
 
-      const manager = this._components.get(Viewpoints);
-      const canvas = renderer.three.domElement;
-      renderer.three.render(this.world!.scene.three, camera.three);
+      this.captureSnapshot(resolve);
+    });
+  }
+
+  /**
+   * Renders the world and stores the canvas as this viewpoint's snapshot.
+   * By default the scene is rendered directly, as before. With
+   * `Viewpoints.config.snapshotWithRendererUpdate`, it goes through the
+   * renderer's own `update()`, so postproduction is in the image too.
+   */
+  private captureSnapshot(resolve: (value: boolean) => void) {
+    const world = this.world!;
+    const renderer = world.renderer!;
+    const manager = this._components.get(Viewpoints);
+    const canvas = renderer.three.domElement;
+
+    const read = () => {
       canvas.toBlob(async (blob) => {
         if (blob) {
           const data = await blob.arrayBuffer();
@@ -573,7 +576,27 @@ export class Viewpoint {
         this.notifyUpdate();
         resolve(true);
       });
-    });
+    };
+
+    if (manager.config.snapshotWithRendererUpdate) {
+      // MANUAL renderers skip update() unless they are flagged. The flag
+      // lives on SimpleRenderer (and the renderers built on it).
+      if ("needsUpdate" in renderer) {
+        (renderer as { needsUpdate: boolean }).needsUpdate = true;
+      }
+      // The canvas must be read in the same task as the render, before the
+      // browser clears the drawing buffer, so read right after update().
+      const result = renderer.update();
+      if (result instanceof Promise) {
+        result.then(read);
+      } else {
+        read();
+      }
+      return;
+    }
+
+    renderer.three.render(world.scene.three, world.camera.three);
+    read();
   }
 
   /**

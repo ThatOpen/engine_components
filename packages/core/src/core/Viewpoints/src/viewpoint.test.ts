@@ -52,6 +52,66 @@ const perspectiveData = (fov: number) => ({
   },
 });
 
+/** A world with a renderer that records how the snapshot was rendered. */
+const fakeSnapshotWorld = () => {
+  const calls: string[] = [];
+  const canvas = {
+    toBlob: (cb: (blob: Blob | null) => void) => {
+      calls.push("read");
+      cb(null);
+    },
+  };
+  const renderer = {
+    needsUpdate: false,
+    three: {
+      domElement: canvas,
+      render: vi.fn(() => calls.push("render")),
+    },
+    update: vi.fn(() => {
+      calls.push(renderer.needsUpdate ? "update" : "skipped update");
+    }),
+  };
+  const world = {
+    scene: { three: {} },
+    camera: { three: {} },
+    renderer,
+  } as any;
+  return { world, renderer, calls };
+};
+
+describe("Viewpoint snapshots (#858)", () => {
+  let components: Components;
+  let viewpoints: InstanceType<typeof OBC.Viewpoints>;
+
+  beforeEach(() => {
+    components = new OBC.Components();
+    viewpoints = components.get(OBC.Viewpoints);
+  });
+
+  afterEach(() => {
+    components.dispose();
+  });
+
+  it("renders the scene directly by default, as before", async () => {
+    const { world, renderer, calls } = fakeSnapshotWorld();
+    const viewpoint = viewpoints.create();
+    viewpoint.world = world;
+    await viewpoint.takeSnapshot();
+    expect(renderer.update).not.toHaveBeenCalled();
+    expect(calls).toEqual(["render", "read"]);
+  });
+
+  it("goes through renderer.update() when opted in", async () => {
+    viewpoints.config.snapshotWithRendererUpdate = true;
+    const { world, renderer, calls } = fakeSnapshotWorld();
+    const viewpoint = viewpoints.create();
+    viewpoint.world = world;
+    await viewpoint.takeSnapshot();
+    expect(renderer.three.render).not.toHaveBeenCalled();
+    expect(calls).toEqual(["update", "read"]);
+  });
+});
+
 describe("Viewpoint projection settings (#850)", () => {
   let components: Components;
   let viewpoints: InstanceType<typeof OBC.Viewpoints>;
