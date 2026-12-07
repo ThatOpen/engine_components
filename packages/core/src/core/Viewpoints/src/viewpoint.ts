@@ -449,6 +449,8 @@ export class Viewpoint {
       z: position.z + direction.z * factor,
     };
 
+    this.alignTargetToUp(direction, target, factor);
+
     const promises = [];
 
     if (applyClippings) this.setClippingState(true);
@@ -475,6 +477,54 @@ export class Viewpoint {
     }
 
     await Promise.all(promises);
+  }
+
+  /**
+   * The stored up vector, normalized, if it is a usable image up for the
+   * given view direction (non-zero and roughly orthogonal to it). Data saved
+   * by earlier versions holds (0, 1, 0) or (0, 0, 0), which fails this check
+   * for the views where it would matter, so their behaviour does not change.
+   */
+  private getValidUp(direction: THREE.Vector3) {
+    const stored = this.camera.camera_up_vector;
+    if (!stored) return null;
+    const up = new THREE.Vector3(
+      Number(stored.x),
+      Number(stored.y),
+      Number(stored.z),
+    );
+    if (!(up.lengthSq() > 1e-12) || !Number.isFinite(up.lengthSq())) {
+      return null;
+    }
+    up.normalize();
+    const dir = direction.clone().normalize();
+    if (Math.abs(up.dot(dir)) > 0.1) return null;
+    return up;
+  }
+
+  /**
+   * The camera controls keep the world Y as up, so the image rotation of a
+   * view looking straight down or up is decided by the tiny horizontal
+   * offset between camera and target. For those views, nudge the target
+   * towards the stored up vector so the image comes out with that up, as in
+   * a plan view exported by another tool. Other views are left untouched:
+   * their image up already follows the world Y.
+   */
+  private alignTargetToUp(
+    direction: THREE.Vector3,
+    target: { x: number; y: number; z: number },
+    distance: number,
+  ) {
+    const dir = direction.clone().normalize();
+    if (Math.abs(dir.y) < 0.999) return;
+    const up = this.getValidUp(direction);
+    if (!up) return;
+    // Looking down, the image up is where the target leans; looking up, the
+    // opposite.
+    const lean = up.multiplyScalar(-Math.sign(dir.y) * distance * 1e-3);
+    target.x += lean.x;
+    target.y += lean.y;
+    target.z += lean.z;
   }
 
   /**
@@ -533,11 +583,16 @@ export class Viewpoint {
       const fragments = this._components.get(FragmentsManager);
       position.applyMatrix4(fragments.baseCoordinationMatrix.clone().invert());
 
+      // The up direction of the image: the camera's local +Y in world space.
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(
+        threeCamera.getWorldQuaternion(new THREE.Quaternion()),
+      );
+
       const partialCamera: ViewpointCamera = {
         aspect_ratio,
         camera_view_point: { x: position.x, y: position.y, z: position.z },
         camera_direction: { x: direction.x, y: direction.y, z: direction.z },
-        camera_up_vector: { x: 0, y: 1, z: 0 },
+        camera_up_vector: { x: up.x, y: up.y, z: up.z },
       };
 
       if (threeCamera instanceof THREE.PerspectiveCamera) {
@@ -974,13 +1029,32 @@ export class Viewpoint {
     position.applyMatrix4(fragments.baseCoordinationMatrix.clone().invert());
 
     // Set the direction back to the original transformation for exporting purposes
-    const direction = this.direction;
-    direction.normalize();
+    const worldDirection = this.direction.normalize();
 
-    // The up vector doesn't seem to do anything in other software
-    const rotationMatrix = new THREE.Matrix4().makeRotationX(Math.PI / 2);
-    const upVector = direction.clone().applyMatrix4(rotationMatrix);
-    upVector.normalize();
+    // The image up: the stored one when it is valid (captured by
+    // updateCamera() or imported), otherwise the world Y projected onto the
+    // view plane. For a view straight down or up, where that projection
+    // vanishes, keep the old rotated direction, which is orthogonal there.
+    let upVector = this.getValidUp(worldDirection);
+    if (!upVector) {
+      const worldUp = new THREE.Vector3(0, 1, 0);
+      const along = worldUp.dot(worldDirection);
+      if (Math.abs(along) < 0.999) {
+        upVector = worldUp
+          .sub(worldDirection.clone().multiplyScalar(along))
+          .normalize();
+      } else {
+        const rotationMatrix = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+        upVector = worldDirection.clone().applyMatrix4(rotationMatrix);
+        upVector.normalize();
+      }
+    }
+
+    // Directions go back to model axes like the position (a no-op for the
+    // usual translation-only base matrix).
+    const inverseBase = fragments.baseCoordinationMatrix.clone().invert();
+    const direction = rotate(worldDirection.clone(), inverseBase).normalize();
+    upVector = rotate(upVector, inverseBase).normalize();
 
     const cameraViewpointXML = `<CameraViewPoint>
       <X>${position.x}</X>

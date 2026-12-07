@@ -386,3 +386,88 @@ describe("Viewpoint JSON format (#860, #862, #863)", () => {
     expectVector(written.direction, [0, 0, 1]);
   });
 });
+
+describe("Viewpoint up vector (#861)", () => {
+  let components: Components;
+  let viewpoints: InstanceType<typeof OBC.Viewpoints>;
+
+  beforeEach(() => {
+    components = new OBC.Components();
+    viewpoints = components.get(OBC.Viewpoints);
+  });
+
+  afterEach(() => {
+    components.dispose();
+  });
+
+  const planViewCamera = () => {
+    const ortho = new THREE.OrthographicCamera(-50, 50, 50, -50, 1, 1000);
+    ortho.position.set(0, 10, 0);
+    ortho.up.set(-1, 0, 0);
+    ortho.lookAt(0, 0, 0);
+    return ortho;
+  };
+
+  it("captures the camera's real up", async () => {
+    const viewpoint = viewpoints.create();
+    viewpoint.world = fakeCaptureWorld(planViewCamera());
+    await viewpoint.updateCamera(false);
+    expectVector(viewpoint.camera.camera_up_vector, [-1, 0, 0]);
+  });
+
+  it("go() keeps the up of a plan view", async () => {
+    const viewpoint = viewpoints.create();
+    viewpoint.world = fakeCaptureWorld(planViewCamera());
+    await viewpoint.updateCamera(false);
+
+    const camera = fakeOrthoPerspectiveCamera();
+    viewpoint.world = { camera } as any;
+    await viewpoint.go({ applyClippings: false, applyVisibility: false });
+    const [px, , pz, tx, , tz] = camera.controls.setLookAt.mock.calls[0];
+    // The target leans towards -X, so -X is up in the image.
+    expect(tx).toBeLessThan(px);
+    expect(tz).toBeCloseTo(pz);
+  });
+
+  it("go() leaves plan views from older data as before", async () => {
+    const viewpoint = viewpoints.create({
+      orthogonal_camera: {
+        camera_view_point: { x: 0, y: 10, z: 0 },
+        camera_direction: { x: 0, y: -1, z: 0 },
+        camera_up_vector: { x: 0, y: 1, z: 0 },
+        aspect_ratio: 1,
+        view_to_world_scale: 20,
+      },
+    });
+    const camera = fakeOrthoPerspectiveCamera();
+    viewpoint.world = { camera } as any;
+    await viewpoint.go({ applyClippings: false, applyVisibility: false });
+    expect(camera.controls.setLookAt.mock.calls[0]).toEqual([
+      0, 10, 0, 0, -70, 0, true,
+    ]);
+  });
+
+  it("serialize() writes an up orthogonal to a horizontal view", async () => {
+    const viewpoint = viewpoints.create({
+      perspective_camera: {
+        camera_view_point: { x: 0, y: 2, z: 0 },
+        camera_direction: { x: 1, y: 0, z: 0 },
+        camera_up_vector: { x: 0, y: 1, z: 0 },
+        aspect_ratio: 1,
+        field_of_view: 60,
+      },
+    });
+    const xml = await viewpoint.serialize("3");
+    const read = (tag: string) => {
+      const block = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))![1];
+      const get = (axis: string) =>
+        Number(block.match(new RegExp(`<${axis}>(.*?)</${axis}>`))![1]);
+      return new THREE.Vector3(get("X"), get("Y"), get("Z"));
+    };
+    const direction = read("CameraDirection");
+    const up = read("CameraUpVector");
+    expect(direction.dot(up)).toBeCloseTo(0);
+    // BCF is Z up.
+    expectVector(up, [0, 0, 1]);
+  });
+});
