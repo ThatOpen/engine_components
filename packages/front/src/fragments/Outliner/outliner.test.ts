@@ -50,10 +50,23 @@ const setup = () => {
   // The chunk query resolves when the test says so, like a worker round-trip.
   const pending: ((value: unknown) => void)[] = [];
   const tile = new THREE.Mesh();
+  const beforeDelete: ((entry: { key: number; value: THREE.Mesh }) => void)[] =
+    [];
   const tiles = Object.assign(new Map([[0, tile]]), {
     onItemSet: event(),
     onItemDeleted: event(),
+    onBeforeDelete: {
+      add: (f: (entry: { key: number; value: THREE.Mesh }) => void) =>
+        beforeDelete.push(f),
+      remove: () => {},
+    },
   });
+  // Like fragments' DataMap: listeners run before the tile leaves the map.
+  const deleteTile = (key: number) => {
+    const value = tiles.get(key)!;
+    for (const f of beforeDelete) f({ key, value });
+    tiles.delete(key);
+  };
   list.set("m", {
     object: { userData: {} },
     tiles,
@@ -77,7 +90,7 @@ const setup = () => {
       ]);
     }
   };
-  return { outliner, calls, answer };
+  return { outliner, calls, answer, deleteTile };
 };
 
 describe("Outliner", () => {
@@ -114,5 +127,20 @@ describe("Outliner", () => {
     answer();
     await done;
     expect(calls.slice(afterClean)).toEqual([]);
+  });
+
+  it("detaches a tile's proxy in the turn fragments deletes the tile (#836)", async () => {
+    const { outliner, calls, answer, deleteTile } = setup();
+    outliner.create("g");
+    const done = outliner.addItems({ m: new Set([1]) }, "g");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer();
+    await done;
+    expect(calls).toContain("attach g");
+    deleteTile(0);
+    // No sync round trip needed: detached synchronously.
+    expect(calls[calls.length - 1]).toBe("detach g");
+    const state = (outliner as any)._groups.get("g");
+    expect(state.attached.get("m").size).toBe(0);
   });
 });

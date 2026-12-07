@@ -703,12 +703,25 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     const model = fragments.list.get(modelId);
     if (!model) return;
     const onChange = () => this.scheduleViewSync(modelId);
+    // A proxy shares its tile's buffers, which fragments frees when it
+    // deletes the tile. Detach in that same turn, outside the debounce: a
+    // frame drawn before the next sync would draw freed buffers and throw.
+    const onBeforeTileDelete = ({ value: tile }: { value: THREE.Mesh }) => {
+      if (!this.world) return;
+      for (const [groupName, state] of this._groups) {
+        if (!state.attached.get(modelId)?.delete(tile)) continue;
+        const pass = this.getRenderer().postproduction.outlinePass;
+        pass.detachOutlinedTile(tile, groupName);
+      }
+    };
     model.tiles.onItemSet.add(onChange);
     model.tiles.onItemDeleted.add(onChange);
+    model.tiles.onBeforeDelete.add(onBeforeTileDelete);
     model.onViewUpdated.add(onChange);
     this._tileListeners.set(modelId, () => {
       model.tiles.onItemSet.remove(onChange);
       model.tiles.onItemDeleted.remove(onChange);
+      model.tiles.onBeforeDelete.remove(onBeforeTileDelete);
       model.onViewUpdated.remove(onChange);
       const timer = this._viewSyncTimers.get(modelId);
       if (timer !== undefined) clearTimeout(timer);
