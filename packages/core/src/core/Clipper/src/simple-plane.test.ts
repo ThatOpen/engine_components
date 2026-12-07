@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import type { Components, World } from "../../../index";
@@ -69,6 +70,8 @@ describe("SimplePlane.setFromNormalAndCoplanarPoint (#885)", () => {
     const plane = newPlane(V(0, 0, 0), V(0, 1, 0));
     plane.setFromNormalAndCoplanarPoint(plane.normal, V(0, 2, 0));
     expect(plane.normal.toArray()).toEqual([0, 1, 0]);
-    expect(helperZ(plane.helper).angleTo(V(0, 1, 0))).toBeLessThan(1e-6);
+    // three's lookAt nudges a direction parallel to the object's up (Y) by
+    // 1e-4 to stay defined, so this case is aligned to within that.
+    expect(helperZ(plane.helper).angleTo(V(0, 1, 0))).toBeLessThan(1e-3);
   });
 });
