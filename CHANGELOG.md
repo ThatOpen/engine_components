@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.6.1](https://github.com/ThatOpen/engine_components/compare/v3.6.0...v3.6.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **core:** don't throw on Clipper and Outliner teardown after the world is disposed ([#844](https://github.com/ThatOpen/engine_components/issues/844)) ([f5353d9](https://github.com/ThatOpen/engine_components/commit/f5353d9ca0685812d4839a1d207334248d38c8f6))
+* **front:** the contour tiles node made when first asked for, so the package loads with the classic three; 3.6.1 ([#857](https://github.com/ThatOpen/engine_components/issues/857)) ([7dea8fe](https://github.com/ThatOpen/engine_components/commit/7dea8fe64805c28f413ccc6236a76ff2df95a23e))
+* **ids:** keep minOccurs and maxOccurs of a specification on load and export ([#851](https://github.com/ThatOpen/engine_components/issues/851)) ([0e92791](https://github.com/ThatOpen/engine_components/commit/0e92791994a13fab60f4cc1ea41a9cceb142952c))
+* **IDSSpecifications:** support single enumeration and multiple patterns ([#872](https://github.com/ThatOpen/engine_components/issues/872)) ([8ed4922](https://github.com/ThatOpen/engine_components/commit/8ed4922156f30e52d390efc07727027a707bd8b1))
+* keep marker clustering local to its world ([#870](https://github.com/ThatOpen/engine_components/issues/870)) ([b438126](https://github.com/ThatOpen/engine_components/commit/b4381267fee6d37780ac97e7d80e3d0028d2b36a))
+* **SimpleScene:** build the ambient light from the ambient light config ([#869](https://github.com/ThatOpen/engine_components/issues/869)) ([6bedaa4](https://github.com/ThatOpen/engine_components/commit/6bedaa4a593d37092d5eb4e04992d09d3e98320d))
+
+
+### Performance Improvements
+
+* **ids:** fetch the applicable items once per specification run ([#866](https://github.com/ThatOpen/engine_components/issues/866)) ([d32c530](https://github.com/ThatOpen/engine_components/commit/d32c530fcefbe96676eab1d5bb6f7b96401cf509))
+
 ## [3.4.0](https://github.com/ThatOpen/engine_components/compare/v3.3.2...v3.4.0) (2026-04-09)
 
 
