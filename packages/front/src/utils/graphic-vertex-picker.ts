@@ -72,7 +72,14 @@ export class GraphicVertexPicker implements OBC.Disposable {
     this._enabled = value;
     if (this.marker) this.marker.visible = value;
     if (value) {
-      this.get();
+      // Nobody can await this pick. A failed pick is "no pick", and a
+      // pick that lands after the picker was disabled again must not
+      // leave the marker on screen.
+      this.get()
+        .then(() => {
+          if (!this._enabled && this.marker) this.marker.visible = false;
+        })
+        .catch(() => null);
     }
   }
 

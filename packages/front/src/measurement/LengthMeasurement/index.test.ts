@@ -189,3 +189,22 @@ describe("LengthMeasurement.create while a pick is pending (#832)", () => {
     expect(t.live.size).toBe(0);
   });
 });
+
+describe("LengthMeasurement while disabled (#871)", () => {
+  it("does not pick when the mode is set to edge", async () => {
+    const t = setup();
+    const picker = (t.measurer as any)._vertexPicker;
+    t.measurer.mode = "edge";
+    await Promise.resolve();
+    expect(picker.get).not.toHaveBeenCalled();
+    expect(t.live.size).toBe(0);
+  });
+
+  it("starts the edge preview once enabled", async () => {
+    const t = setup();
+    const picker = (t.measurer as any)._vertexPicker;
+    t.measurer.mode = "edge";
+    t.measurer.enabled = true;
+    expect(picker.get).toHaveBeenCalledTimes(1);
+  });
+});

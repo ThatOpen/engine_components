@@ -239,6 +239,14 @@ export abstract class Measurement<
           // fragments race shouldn't bubble.
           this.lastPick = null;
         }
+        // Disabled while the pick was in flight: the picker has just
+        // shown the marker for a tool that is off.
+        if (!this.enabled) {
+          if (this._vertexPicker.marker) this._vertexPicker.marker.visible = false;
+          this.lastPick = null;
+          this._world?.renderer?.update();
+          return;
+        }
         // Marker position was updated by `_vertexPicker.get`; that
         // changes the underlying THREE node, but the visual painter
         // (CSS2D-style render in `world.renderer`) only fires when

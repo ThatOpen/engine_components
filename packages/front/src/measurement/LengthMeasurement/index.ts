@@ -46,7 +46,9 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
   set mode(value: LengthMeasurerModes[number]) {
     this._mode = value;
     this.cancelCreation();
-    if (value === "edge") this.initPreview();
+    // A disabled tool shows nothing: `onEnabledChange` starts the edge
+    // preview once the tool is enabled.
+    if (value === "edge" && this.enabled) this.initPreview();
     this.onStateChanged.trigger(["mode"]);
   }
 
@@ -103,6 +105,8 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     if (!this.world) {
       throw new Error("Measurement: world is need!");
     }
+    // A disabled tool never picks: the pick would show the snap marker.
+    if (!this.enabled) return;
 
     // Prefer the latest per-frame pick (matches what the snap marker
     // is showing), fall back to a fresh pick when the user clicks
