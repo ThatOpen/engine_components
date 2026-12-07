@@ -1,7 +1,7 @@
 /* eslint-disable camelcase */
 import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
-import { UUID } from "../../../utils";
+import { UUID, XML } from "../../../utils";
 import {
   ViewpointVector,
   BCFViewpoint,
@@ -811,26 +811,41 @@ export class Viewpoint {
           const globalID = await item.getGuid();
           if (!globalID) continue;
           const tag = (await item.getAttributes())?.getValue("Tag");
-          let tagAttribute: string | null = null;
-          if (tag) tagAttribute = `AuthoringToolId="${tag}"`;
-          tags += `\n<Component IfcGuid="${globalID}" ${tagAttribute ?? ""} />`;
+          const guid = XML.escape(globalID);
+          if (tag && manager.config.schemaCompliantExport) {
+            // The schema has AuthoringToolId as a child element (2.1 and 3.0).
+            tags += `\n<Component IfcGuid="${guid}"><AuthoringToolId>${XML.escape(tag)}</AuthoringToolId></Component>`;
+          } else {
+            let tagAttribute: string | null = null;
+            if (tag) tagAttribute = `AuthoringToolId="${XML.escape(tag)}"`;
+            tags += `\n<Component IfcGuid="${guid}" ${tagAttribute ?? ""} />`;
+          }
         }
       }
     } else {
-      tags = [...this.selectionComponents]
-        .map((globalId) => `<Component IfcGuid="${globalId}" />`)
+      // Exceptions hold the exception components, not the selection.
+      const guids =
+        from === "selection"
+          ? this.selectionComponents
+          : this.exceptionComponents;
+      tags = [...guids]
+        .map((globalId) => `<Component IfcGuid="${XML.escape(globalId)}" />`)
         .join(`\n`);
     }
     return tags;
   }
 
-  private createColorTags() {
+  private createColorTags(version: string) {
+    const manager = this._components.get(BCFTopics);
+    // BCF 3.0 wraps a colour's components in <Components>; 2.1 does not.
+    const wrap = manager.config.schemaCompliantExport && version === "3";
     let colorTags = "";
     for (const [color, components] of this.componentColors.entries()) {
-      const tags = components
-        .map((globalId) => `\n<Component IfcGuid="${globalId}" />`)
+      let tags = components
+        .map((globalId) => `\n<Component IfcGuid="${XML.escape(globalId)}" />`)
         .join("\n");
-      colorTags += `<Color Color="${color}">\n${tags}\n</Color>`;
+      if (wrap) tags = `<Components>${tags}\n</Components>`;
+      colorTags += `<Color Color="${XML.escape(color)}">\n${tags}\n</Color>`;
     }
 
     if (colorTags.length !== 0) {
@@ -1113,7 +1128,13 @@ export class Viewpoint {
       <Z>${upVector.y}</Z>
     </CameraUpVector>`;
 
-    const cameraRatioXML = `<AspectRatio>${this.camera.aspect_ratio}</AspectRatio>`;
+    const ratioXML = `<AspectRatio>${this.camera.aspect_ratio}</AspectRatio>`;
+
+    // By default AspectRatio is written as before, ahead of the scale / field
+    // of view, in both versions. The schemas only have it in 3.0, after them.
+    const strict = this._components.get(BCFTopics).config.schemaCompliantExport;
+    const ratioBefore = strict ? "" : ratioXML;
+    const ratioAfter = strict && version === "3" ? ratioXML : "";
 
     let cameraXML = "";
     if ("view_to_world_scale" in this.camera) {
@@ -1121,16 +1142,18 @@ export class Viewpoint {
         ${cameraViewpointXML}
         ${cameraDirectionXML}
         ${cameraUpVectorXML}
-        ${cameraRatioXML}
+        ${ratioBefore}
         <ViewToWorldScale>${this.camera.view_to_world_scale}</ViewToWorldScale>
+        ${ratioAfter}
       </OrthogonalCamera>`;
     } else if ("field_of_view" in this.camera) {
       cameraXML = `<PerspectiveCamera>
         ${cameraViewpointXML}
         ${cameraDirectionXML}
         ${cameraUpVectorXML}
-        ${cameraRatioXML}
+        ${ratioBefore}
         <FieldOfView>${this.camera.field_of_view}</FieldOfView>
+        ${ratioAfter}
       </PerspectiveCamera>`;
     }
 
@@ -1138,10 +1161,10 @@ export class Viewpoint {
 
     const selectionTags = (await this.createComponentTags("selection")).trim();
     const exceptionTags = (await this.createComponentTags("exception")).trim();
-    const colorTags = this.createColorTags();
+    const colorTags = this.createColorTags(version);
 
     return `<?xml version="1.0" encoding="UTF-8"?>
-    <VisualizationInfo Guid="${this.guid}">
+    <VisualizationInfo Guid="${XML.escape(this.guid)}">
       <Components>
         ${version === "2.1" ? viewSetupHints : ""}
         ${selectionTags.length !== 0 ? `<Selection>${selectionTags}</Selection>` : ""}

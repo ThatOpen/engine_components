@@ -4,6 +4,7 @@ import { Viewpoint, Viewpoints } from "../../../core/Viewpoints";
 import { Comment } from "./Comment";
 import { BCFTopics } from "..";
 import { BCFApiTopic, BCFTopic } from "./types";
+import { getViewpointFileNames } from "./viewpoint-file-names";
 import { DataMap, DataSet } from "@thatopen/fragments";
 
 export class Topic implements BCFTopic {
@@ -274,10 +275,17 @@ export class Topic implements BCFTopic {
       .map((viewpointID) => manager.list.get(viewpointID))
       .filter((viewpoint) => viewpoint) as Viewpoint[];
 
+    // Same names as the archive entries written by BCFTopics.export.
+    const bcf = this._components.get(BCFTopics);
+    const fileNames = getViewpointFileNames(
+      viewpoints,
+      bcf.config.schemaCompliantExport,
+    );
+
     return viewpoints.map((viewpoint) => {
       const xmlData: Record<string, string> = {
         $Guid: viewpoint.guid,
-        Viewpoint: `${viewpoint.title ?? viewpoint.guid}.bcfv`,
+        Viewpoint: fileNames.get(viewpoint.guid)!,
       };
       const snapshotData = manager.snapshots.get(viewpoint.snapshot);
       if (snapshotData) {
