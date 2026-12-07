@@ -341,7 +341,6 @@ export class ClipEdges implements OBC.Disposable {
     const model = fragments.list.get(modelId);
     if (!model) return;
 
-    const disposer = this._components.get(OBC.Disposer);
     const clipper = this._components.get(OBC.Clipper);
     const localMode = clipper.localClippingPlanes;
 
@@ -389,13 +388,16 @@ export class ClipEdges implements OBC.Disposable {
 
     // Update edges
     if (edges) {
-      posAttr.setUsage(THREE.DynamicDrawUsage);
-      const tempGeo = new THREE.BufferGeometry();
-      tempGeo.setAttribute("position", posAttr);
-      tempGeo.setDrawRange(0, index);
-      const temp = new THREE.LineSegments(tempGeo);
-      edges.geometry.fromLineSegments(temp);
-      disposer.destroy(temp);
+      // Only the used part of the section's buffer (`index` vertices, two per segment): `fromLineSegments`
+      // ignored the draw range and took the whole fixed buffer, so every frame drew 100,000 instanced
+      // segments per model and style however few edges the cut had (#874). An empty cut keeps the old
+      // buffer and draws none of it (a buffer of 0 bytes cannot be made on WebGPU).
+      if (index > 0) {
+        edges.geometry.setPositions(buffer.subarray(0, index * 3));
+        edges.geometry.instanceCount = Infinity; // (as many as the new positions hold)
+      } else {
+        edges.geometry.instanceCount = 0;
+      }
     }
     
     // Update fills
