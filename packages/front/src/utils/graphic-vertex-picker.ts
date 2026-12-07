@@ -278,7 +278,11 @@ export class GraphicVertexPicker implements OBC.Disposable {
       requestAnimationFrame(() => {
         this._cursorRafScheduled = false;
         this.syncMarkerToCursor();
-        this._world?.renderer?.update();
+        // A renderer in MANUAL mode skips `update()` unless asked.
+        const renderer = this._world?.renderer as any;
+        if (!renderer) return;
+        if ("needsUpdate" in renderer) renderer.needsUpdate = true;
+        renderer.update();
       });
     };
     canvas.addEventListener("pointermove", this._pointerMoveHandler);

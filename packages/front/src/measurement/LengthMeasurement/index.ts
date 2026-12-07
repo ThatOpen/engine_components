@@ -48,7 +48,8 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     this.cancelCreation();
     // A disabled tool shows nothing: `onEnabledChange` starts the edge
     // preview once the tool is enabled.
-    if (value === "edge" && this.enabled) this.initPreview();
+    // Nobody awaits this pick: a failed one is "no pick".
+    if (value === "edge" && this.enabled) this.initPreview().catch(() => null);
     this.onStateChanged.trigger(["mode"]);
   }
 
@@ -82,7 +83,7 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     this.onEnabledChange.add((enabled) => {
       if (!enabled) return;
       if (this.mode === "edge") {
-        this.initPreview();
+        this.initPreview().catch(() => null);
       }
     });
   }
@@ -143,6 +144,11 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
       this._temp.isDragging = true;
       this._temp.dimension = this.createLineElement(this._temp.line);
       this._temp.dimension.visible = !!(p1 && p2);
+      // Keep the edge cache in step with the preview just built. A stale
+      // key would make `updatePreviewLine` skip moving it onto that edge
+      // and a click would commit a zero-length line at the origin.
+      this._lastEdgeKey = p1 && p2 ? edgeKey(p1, p2) : null;
+      this._edgeMissStreak = 0;
     }
   }
 
