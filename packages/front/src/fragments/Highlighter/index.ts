@@ -304,6 +304,9 @@ export class Highlighter
       if (!(model?.isDeltaModel && model.parentModelId)) continue;
       OBC.ModelIdMapUtils.add(map, { [model.parentModelId]: ids });
     }
+    // And the other way: parent ids reach the delta model, which is what
+    // shows an edited item.
+    map = OBC.ModelIdMapUtils.withDeltaModels(map, fragments.list);
 
     const selectables = this.selectable?.[name];
     if (selectables) {
@@ -320,7 +323,7 @@ export class Highlighter
         OBC.ModelIdMapUtils.add(exclusion, { [model.deltaModelId]: ids });
       }
 
-      OBC.ModelIdMapUtils.remove(map, exclude);
+      OBC.ModelIdMapUtils.remove(map, exclusion);
     }
 
     const autoTogglePicking = isPicking && this.autoToggle.has(name);
