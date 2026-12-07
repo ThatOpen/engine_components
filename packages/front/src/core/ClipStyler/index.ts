@@ -71,6 +71,12 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
     }
     const id = config?.id ?? OBC.UUID.create();
     this.list.set(id, edges);
+    // Edges disposed from outside (for example by their linked plane) leave
+    // the list, so nothing keeps updating a section that is gone (#876).
+    // Deleting from the list disposes them too; `dispose()` runs once.
+    edges.onDisposed.add(() => {
+      if (this.list.get(id) === edges) this.list.delete(id);
+    });
   }
 
   /**

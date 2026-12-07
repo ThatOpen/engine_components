@@ -27,6 +27,13 @@ export class ClipEdges implements OBC.Disposable {
   readonly onDisposed = new OBC.Event<undefined>();
 
   /**
+   * Set by `dispose()`. Section computations still in flight check it after
+   * each `await` and drop their result, so they never build meshes in the
+   * disposed group (#876).
+   */
+  private _disposed = false;
+
+  /**
    * The ThreeJS group that holds all the edges and fills together
    */
   readonly three = new THREE.Group();
@@ -250,6 +257,8 @@ export class ClipEdges implements OBC.Disposable {
       const myLinesMaterial = linesMaterial ? linesMaterial.clone() : undefined;
       const myFillsMaterial = fillsMaterial ? fillsMaterial.clone() : undefined;
 
+      const disposer = this._components.get(OBC.Disposer);
+
       let edges: LineSegments2 | undefined;
       if (myLinesMaterial) {
         // Under WebGPU the geometry is seeded with zero segments: a fresh
@@ -274,6 +283,14 @@ export class ClipEdges implements OBC.Disposable {
           fragments.applyBaseCoordinateSystem(fills, await model.getCoordinationMatrix())
         }
         this.three.add(fills);
+      }
+
+      if (this._disposed) {
+        // Disposed while awaiting the coordination matrix: these meshes are
+        // in no map, so release them here (#876).
+        if (edges) disposer.destroy(edges, true, true);
+        if (fills) disposer.destroy(fills, true, true);
+        return null;
       }
 
       styleGeometries = { edges, fills };
@@ -319,10 +336,13 @@ export class ClipEdges implements OBC.Disposable {
       plane.constant -= 0.01;
     }
 
+    if (this._disposed) return;
     const section = await model.getSection(plane, localIds);
+    if (this._disposed) return;
     const { buffer, index, fillsIndices } = section;
 
     const meshes = await this.getStyleMeshes(modelId, styleName);
+    if (!meshes || this._disposed) return;
     const { edges, fills } = meshes;
 
     // Build the section's clipping list: every active clipper plane
@@ -369,6 +389,7 @@ export class ClipEdges implements OBC.Disposable {
     const classifier = this._components.get(OBC.Classifier);
     let modelIdMap = null;
     if (data) modelIdMap = await classifier.find(data);
+    if (this._disposed) return;
 
     const fragments = this._components.get(OBC.FragmentsManager);
 
@@ -407,6 +428,8 @@ export class ClipEdges implements OBC.Disposable {
 
   /** {@link OBC.Disposable.dispose} */
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
     const disposer = this._components.get(OBC.Disposer);
     // Disposing materials here is safe because the section meshes only
     // ever mount per-instance clones of the style materials (see
@@ -417,5 +440,8 @@ export class ClipEdges implements OBC.Disposable {
     this._clipperUnlisten.length = 0;
     // Unsubscribe from the renderer's clipping-planes event.
     this.world = null;
+    this.items.clear();
+    this.onDisposed.trigger();
+    this.onDisposed.reset();
   }
 }
