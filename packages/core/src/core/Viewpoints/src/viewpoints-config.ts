@@ -22,12 +22,25 @@ export interface ViewpointsConfig {
    * renderer, and the renderer's update events fire once for it.
    * @default false
    */
-  snapshotWithRendererUpdate?: boolean;
+  snapshotWithRendererUpdate: boolean;
+
+  /**
+   * When true, `Viewpoint.toJSON()` writes BCF-API compliant JSON: the camera
+   * in BCF axes (Z up) and model coordinates, the real camera up vector, and
+   * clipping planes relative to the base coordination matrix with the
+   * direction pointing to the clipped half. The JSON then carries
+   * `format_version: 2`, which `set()` / `Viewpoints.create(data)` use to read
+   * it back. JSON without `format_version` is always read as before.
+   * When false, `toJSON()` writes the same JSON as previous versions.
+   * @default false
+   */
+  bcfCompliantJSON: boolean;
 }
 
 type ViewpointsConfigType = {
   overwriteColors: BooleanSettingsControl;
   snapshotWithRendererUpdate: BooleanSettingsControl;
+  bcfCompliantJSON: BooleanSettingsControl;
 };
 
 export class ViewpointsConfigManager extends Configurator<
@@ -40,6 +53,10 @@ export class ViewpointsConfigManager extends Configurator<
       type: "Boolean" as const,
     },
     snapshotWithRendererUpdate: {
+      value: false,
+      type: "Boolean" as const,
+    },
+    bcfCompliantJSON: {
       value: false,
       type: "Boolean" as const,
     },
@@ -59,5 +76,13 @@ export class ViewpointsConfigManager extends Configurator<
 
   set snapshotWithRendererUpdate(value: boolean) {
     this._config.snapshotWithRendererUpdate.value = value;
+  }
+
+  get bcfCompliantJSON() {
+    return this._config.bcfCompliantJSON.value;
+  }
+
+  set bcfCompliantJSON(value: boolean) {
+    this._config.bcfCompliantJSON.value = value;
   }
 }

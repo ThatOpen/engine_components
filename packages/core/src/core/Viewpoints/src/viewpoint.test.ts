@@ -215,3 +215,174 @@ describe("Viewpoint projection settings (#850)", () => {
     expect(order).toEqual(["projection", "lookAt"]);
   });
 });
+
+/**
+ * Stubs Clipper plane creation: records the normal and point each plane was
+ * made with and lists a fake plane the Clipper can tear down.
+ */
+const stubClipper = (components: Components) => {
+  const clipper = components.get(OBC.Clipper);
+  const created: { normal: THREE.Vector3; point: THREE.Vector3 }[] = [];
+  vi.spyOn(clipper, "createFromNormalAndCoplanarPoint").mockImplementation(
+    (_world, normal, point) => {
+      const id = `plane-${created.length}`;
+      created.push({ normal: normal.clone(), point: point.clone() });
+      clipper.list.set(id, {
+        normal: normal.clone(),
+        origin: point.clone(),
+        enabled: true,
+        visible: true,
+        _controls: {},
+        world: { renderer: { setPlane: vi.fn() } },
+        dispose: vi.fn(),
+      } as any);
+      return id;
+    },
+  );
+  return { clipper, created };
+};
+
+const expectVector = (
+  actual: { x: number; y: number; z: number },
+  expected: [number, number, number],
+) => {
+  expect(actual.x).toBeCloseTo(expected[0]);
+  expect(actual.y).toBeCloseTo(expected[1]);
+  expect(actual.z).toBeCloseTo(expected[2]);
+};
+
+describe("Viewpoint JSON format (#860, #862, #863)", () => {
+  let components: Components;
+  let viewpoints: InstanceType<typeof OBC.Viewpoints>;
+
+  beforeEach(() => {
+    components = new OBC.Components();
+    viewpoints = components.get(OBC.Viewpoints);
+  });
+
+  afterEach(() => {
+    components.dispose();
+  });
+
+  const legacyCamera = {
+    camera_view_point: { x: 1, y: 8, z: -28 },
+    camera_direction: { x: 0, y: 0, z: 1 },
+    camera_up_vector: { x: 0, y: 1, z: 0 },
+    aspect_ratio: 1.5,
+    field_of_view: 50,
+  };
+
+  it("writes the same JSON as before by default (no format_version)", () => {
+    const viewpoint = viewpoints.create({ perspective_camera: legacyCamera });
+    const json = viewpoint.toJSON();
+    expect(json.format_version).toBeUndefined();
+    expect(json.perspective_camera).toEqual(legacyCamera);
+  });
+
+  it("reads unversioned JSON exactly as before", () => {
+    const viewpoint = viewpoints.create({ perspective_camera: legacyCamera });
+    expect(viewpoint.camera).toEqual(legacyCamera);
+  });
+
+  it("writes the camera in BCF axes with format_version 2 when opted in", () => {
+    viewpoints.config.bcfCompliantJSON = true;
+    const viewpoint = viewpoints.create({ perspective_camera: legacyCamera });
+    const json = viewpoint.toJSON();
+    expect(json.format_version).toBe(2);
+    // (x, y, z) three.js -> (x, -z, y) BCF
+    expectVector(json.perspective_camera!.camera_view_point, [1, 28, 8]);
+    expectVector(json.perspective_camera!.camera_direction, [0, -1, 0]);
+    expectVector(json.perspective_camera!.camera_up_vector, [0, 0, 1]);
+    expect(json.perspective_camera!.field_of_view).toBe(50);
+  });
+
+  it("reads format_version 2 back to the same camera", () => {
+    viewpoints.config.bcfCompliantJSON = true;
+    const a = viewpoints.create({ perspective_camera: legacyCamera });
+    const b = viewpoints.create(a.toJSON());
+    expectVector(b.camera.camera_view_point, [1, 8, -28]);
+    expectVector(b.camera.camera_direction, [0, 0, 1]);
+    expectVector(b.camera.camera_up_vector, [0, 1, 0]);
+  });
+
+  it("reads a BCF-API camera (Z up) the right way up", () => {
+    const viewpoint = viewpoints.create({
+      format_version: 2,
+      perspective_camera: {
+        camera_view_point: { x: 0, y: -28.596, z: 8.034 },
+        camera_direction: { x: 0, y: 1, z: 0 },
+        camera_up_vector: { x: 0, y: 0, z: 1 },
+        aspect_ratio: 1,
+        field_of_view: 35.98,
+      },
+    });
+    // Height (BCF z) is three.js y.
+    expectVector(viewpoint.camera.camera_view_point, [0, 8.034, 28.596]);
+  });
+
+  it("reads unversioned clipping planes exactly as before", () => {
+    const { created } = stubClipper(components);
+    components.get(OBC.FragmentsManager).baseCoordinationMatrix.makeTranslation(
+      -12.96,
+      -6.2,
+      -16.07,
+    );
+    const viewpoint = viewpoints.create();
+    viewpoint.world = {} as any;
+    viewpoint.set({
+      clipping_planes: [
+        {
+          location: { x: 6, y: 6, z: 7.5 },
+          direction: { x: 0, y: 0, z: 1 },
+        },
+      ],
+    });
+    expect(created).toHaveLength(1);
+    expectVector(created[0].point, [6, 7.5, -6]);
+    expectVector(created[0].normal, [0, 1, 0]);
+  });
+
+  it("places format_version 2 planes through the base matrix, clipping the direction's half", () => {
+    const { created } = stubClipper(components);
+    components.get(OBC.FragmentsManager).baseCoordinationMatrix.makeTranslation(
+      -12.96,
+      -6.2,
+      -16.07,
+    );
+    const viewpoint = viewpoints.create();
+    viewpoint.world = {} as any;
+    viewpoint.set({
+      format_version: 2,
+      clipping_planes: [
+        {
+          location: { x: 6, y: 6, z: 7.5 },
+          direction: { x: 0, y: 0, z: 1 },
+        },
+      ],
+    });
+    expect(created).toHaveLength(1);
+    expectVector(created[0].point, [-6.96, 1.3, -22.07]);
+    // BCF direction (up) is the clipped half; a Clipper normal is the kept one.
+    expectVector(created[0].normal, [0, -1, 0]);
+  });
+
+  it("round-trips format_version 2 planes", () => {
+    stubClipper(components);
+    viewpoints.config.bcfCompliantJSON = true;
+    components.get(OBC.FragmentsManager).baseCoordinationMatrix.makeTranslation(
+      3,
+      4,
+      5,
+    );
+    const plane = {
+      location: { x: 6, y: 6, z: 7.5 },
+      direction: { x: 0, y: 0, z: 1 },
+    };
+    const viewpoint = viewpoints.create();
+    viewpoint.world = {} as any;
+    viewpoint.set({ format_version: 2, clipping_planes: [plane] });
+    const [written] = viewpoint.toJSON().clipping_planes!;
+    expectVector(written.location, [6, 6, 7.5]);
+    expectVector(written.direction, [0, 0, 1]);
+  });
+});

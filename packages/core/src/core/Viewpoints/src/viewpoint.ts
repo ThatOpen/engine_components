@@ -21,10 +21,42 @@ import { Clipper } from "../../Clipper";
 import { Viewpoints } from "..";
 import { Hider } from "../../../fragments";
 
+type ClippingPlaneData = {
+  location: ViewpointVector;
+  direction: ViewpointVector;
+};
+
+/** three.js axes (Y up) to BCF axes (Z up). `+ 0` turns -0 into 0. */
+const toBCFAxes = (v: THREE.Vector3): ViewpointVector => ({
+  x: v.x + 0,
+  y: -v.z + 0,
+  z: v.y + 0,
+});
+
+/** BCF axes (Z up) to three.js axes (Y up). */
+const fromBCFAxes = (v?: Partial<ViewpointVector>) =>
+  new THREE.Vector3(Number(v?.x ?? 0), Number(v?.z ?? 0), -Number(v?.y ?? 0));
+
+/** Rotates (and scales) a direction by a matrix, ignoring its translation, without normalizing it. */
+const rotate = (v: THREE.Vector3, matrix: THREE.Matrix4) =>
+  v.applyMatrix3(new THREE.Matrix3().setFromMatrix4(matrix));
+
+const toVector = (v: THREE.Vector3): ViewpointVector => ({
+  x: v.x,
+  y: v.y,
+  z: v.z,
+});
+
 /**
  * Represents a BCF compliant viewpoint from BuildingSMART. The Viewpoint class provides methods for managing and interacting with viewpoints. It includes functionality for setting viewpoint properties, updating the camera, applying color to components, and serializing the viewpoint for export.
  */
 export class Viewpoint {
+  /**
+   * The `format_version` written by `toJSON()` when
+   * `Viewpoints.config.bcfCompliantJSON` is on. See {@link BCFViewpoint.format_version}.
+   */
+  static readonly jsonFormatVersion = 2;
+
   title?: string;
   readonly guid = UUID.create();
 
@@ -313,29 +345,28 @@ export class Viewpoint {
       }
     }
 
+    const bcf = (data.format_version ?? 1) >= Viewpoint.jsonFormatVersion;
+
     if (perspective_camera || orthogonal_camera) {
-      this.camera = perspective_camera ?? orthogonal_camera!;
-      this._exactProjection = false;
+      const source = perspective_camera ?? orthogonal_camera!;
+      if (bcf) {
+        this.camera = this.cameraFromBCF(source);
+        this._exactProjection = true;
+      } else {
+        // Unversioned JSON: taken as it is, exactly as before.
+        this.camera = source;
+        this._exactProjection = false;
+      }
     }
 
     if (clipping_planes && this.world) {
       const clipper = this._components.get(Clipper);
       for (const data of clipping_planes) {
-        const { location, direction } = data;
-        const locationVector = new THREE.Vector3(
-          location.x,
-          location.z,
-          -location.y,
-        );
-        const directionVector = new THREE.Vector3(
-          direction.x,
-          direction.z,
-          -direction.y,
-        );
+        const { origin, normal } = this.planeFromJSON(data, bcf);
         const id = clipper.createFromNormalAndCoplanarPoint(
           this.world,
-          directionVector,
-          locationVector,
+          normal,
+          origin,
         );
         this.clippingPlanes.add(id);
         clipper.list.get(id)!.enabled = false;
@@ -747,6 +778,103 @@ export class Viewpoint {
     return `<Coloring />`;
   }
 
+  private get _baseMatrix() {
+    return this._components.get(FragmentsManager).baseCoordinationMatrix;
+  }
+
+  /**
+   * BCF-API camera (Z up, model coordinates) to the camera this class keeps:
+   * three.js axes, position relative to the base coordination matrix,
+   * directions in world space.
+   */
+  private cameraFromBCF<T extends ViewpointCamera>(camera: T): T {
+    const base = this._baseMatrix;
+    const position = fromBCFAxes(camera.camera_view_point);
+    const direction = rotate(fromBCFAxes(camera.camera_direction), base);
+    const up = rotate(fromBCFAxes(camera.camera_up_vector), base);
+    return {
+      ...camera,
+      camera_view_point: toVector(position),
+      camera_direction: toVector(direction),
+      camera_up_vector: toVector(up),
+    };
+  }
+
+  /** The inverse of {@link cameraFromBCF}. */
+  private cameraToBCF<T extends ViewpointCamera>(camera: T): T {
+    const inverse = this._baseMatrix.clone().invert();
+    const { camera_view_point, camera_direction, camera_up_vector } = camera;
+    const position = new THREE.Vector3(
+      camera_view_point.x,
+      camera_view_point.y,
+      camera_view_point.z,
+    );
+    const direction = rotate(
+      new THREE.Vector3(
+        camera_direction.x,
+        camera_direction.y,
+        camera_direction.z,
+      ),
+      inverse,
+    );
+    const up = rotate(
+      new THREE.Vector3(
+        camera_up_vector?.x ?? 0,
+        camera_up_vector?.y ?? 0,
+        camera_up_vector?.z ?? 0,
+      ),
+      inverse,
+    );
+    return {
+      ...camera,
+      camera_view_point: toBCFAxes(position),
+      camera_direction: toBCFAxes(direction),
+      camera_up_vector: toBCFAxes(up),
+    };
+  }
+
+  /**
+   * A JSON clipping plane to the world origin and Clipper normal (a Clipper
+   * plane keeps the half its normal points to).
+   * @param bcf - false: the unversioned layout, read exactly as before (Y/Z
+   * swap only, direction used as the normal). true: BCF-API, relative to the
+   * base coordination matrix, direction pointing to the clipped half.
+   */
+  private planeFromJSON(data: ClippingPlaneData, bcf: boolean) {
+    const { location, direction } = data;
+    if (!bcf) {
+      return {
+        origin: new THREE.Vector3(location.x, location.z, -location.y),
+        normal: new THREE.Vector3(direction.x, direction.z, -direction.y),
+      };
+    }
+    const base = this._baseMatrix;
+    const origin = fromBCFAxes(location).applyMatrix4(base);
+    const normal = rotate(fromBCFAxes(direction), base).negate();
+    return { origin, normal };
+  }
+
+  /** The inverse of {@link planeFromJSON}. */
+  private planeToJSON(
+    origin: THREE.Vector3,
+    normal: THREE.Vector3,
+    bcf: boolean,
+  ): ClippingPlaneData {
+    if (!bcf) {
+      return {
+        location: { x: origin.x, y: -origin.z, z: origin.y },
+        direction: { x: normal.x, y: -normal.z, z: normal.y },
+      };
+    }
+    const inverse = this._baseMatrix.clone().invert();
+    const location = origin.clone().applyMatrix4(inverse);
+    const direction = rotate(normal.clone(), inverse).negate();
+    return {
+      location: toBCFAxes(location),
+      direction: toBCFAxes(direction),
+    };
+  }
+
   /**
    * Converts the current viewpoint instance into a JSON representation compliant with the BCFViewpoint format.
    *
@@ -755,6 +883,8 @@ export class Viewpoint {
    */
   toJSON() {
     const clipper = this._components.get(Clipper);
+    const manager = this._components.get(Viewpoints);
+    const bcf = manager.config.bcfCompliantJSON;
 
     const result: BCFViewpoint = {
       guid: this.guid,
@@ -789,24 +919,28 @@ export class Viewpoint {
           // @ts-ignore TODO: Replace this!
           const origin = plane._controls.worldPosition ?? plane.origin;
           const { normal } = plane;
-          return {
-            location: { x: origin.x, y: -origin.z, z: origin.y },
-            direction: { x: normal.x, y: -normal.z, z: normal.y },
-          };
+          return this.planeToJSON(origin, normal, bcf);
         })
-        .filter((plane) => plane !== null) as {
-        location: ViewpointVector;
-        direction: ViewpointVector;
-      }[],
+        .filter((plane) => plane !== null) as ClippingPlaneData[],
     };
 
-    if ("field_of_view" in this.camera) {
+    if (bcf) {
+      result.format_version = Viewpoint.jsonFormatVersion;
+      if ("field_of_view" in this.camera) {
+        result.perspective_camera = this.cameraToBCF(
+          this.camera as ViewpointPerspectiveCamera,
+        );
+      } else {
+        result.orthogonal_camera = this.cameraToBCF(
+          this.camera as ViewpointOrthogonalCamera,
+        );
+      }
+    } else if ("field_of_view" in this.camera) {
       result.perspective_camera = this.camera as ViewpointPerspectiveCamera;
     } else {
       result.orthogonal_camera = this.camera as ViewpointOrthogonalCamera;
     }
 
-    const manager = this._components.get(Viewpoints);
     const snapshot = manager.snapshots.get(this.snapshot);
     if (snapshot) {
       const str = snapshot.toString();
