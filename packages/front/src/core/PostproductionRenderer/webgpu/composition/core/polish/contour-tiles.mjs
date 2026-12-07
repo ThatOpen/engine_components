@@ -19,6 +19,7 @@
 
 import * as THREE from "three";
 import { texture, uv } from "three/tsl";
+import { threeWebGPU } from "../../three-webgpu.mjs";
 
 const TILE = 16;
 
@@ -90,11 +91,11 @@ function offsetsFor(reach, maxRadius) {
 // («Class extends value undefined»), WebGL or not. It is only asked for on the WebGPU path, where `three` is that build.
 let contourTilesNodeClass = null;
 const ContourTilesNode = () =>
-  (contourTilesNodeClass ??= class ContourTilesNode extends THREE.Node {
+  (contourTilesNodeClass ??= class ContourTilesNode extends threeWebGPU.Node {
     constructor(state) {
       super("float");
       this.state = state;
-      this.updateBeforeType = THREE.NodeUpdateType.FRAME;
+      this.updateBeforeType = threeWebGPU.NodeUpdateType.FRAME;
     }
 
     setup() {
@@ -113,7 +114,7 @@ const ContourTilesNode = () =>
 export function contourTilesNode({ renderer, faceTexture, depthTexture, reach, maxRadius, reversed, emptyFromFace }) {
   const { side, offsets } = offsetsFor(reach, maxRadius);
   const code = shaderFor(side, offsets, reversed, emptyFromFace);
-  const out = new THREE.StorageTexture(1, 1);
+  const out = new threeWebGPU.StorageTexture(1, 1);
   out.type = THREE.FloatType;
   out.format = THREE.RedFormat;
   out.minFilter = THREE.NearestFilter;

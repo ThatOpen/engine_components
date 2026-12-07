@@ -21,13 +21,13 @@
 // and those imports would drag the WebGPU module graph into them. The classes are looked up on the `three`
 // namespace the first time an MRT is asked for, which only happens under the WebGPU build.
 
-import * as THREE from "three";
+import { threeWebGPU } from "./three-webgpu.mjs";
 
 let TargetAwareMRTNode = null;
 
 function nodeClass() {
   if (TargetAwareMRTNode) return TargetAwareMRTNode;
-  const { MRTNode, OutputStructNode } = THREE;
+  const { MRTNode, OutputStructNode } = threeWebGPU;
   TargetAwareMRTNode = class extends MRTNode {
     static get type() {
       return "TargetAwareMRTNode";
