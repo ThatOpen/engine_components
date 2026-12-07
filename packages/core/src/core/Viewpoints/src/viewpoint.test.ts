@@ -471,3 +471,61 @@ describe("Viewpoint up vector (#861)", () => {
     expectVector(up, [0, 0, 1]);
   });
 });
+
+describe("Viewpoint clipping planes without a world, and the title (#863)", () => {
+  let components: Components;
+  let viewpoints: InstanceType<typeof OBC.Viewpoints>;
+
+  beforeEach(() => {
+    components = new OBC.Components();
+    viewpoints = components.get(OBC.Viewpoints);
+  });
+
+  afterEach(() => {
+    components.dispose();
+  });
+
+  const camera = {
+    camera_view_point: { x: 0, y: 10, z: 10 },
+    camera_direction: { x: 0, y: 0, z: -1 },
+    camera_up_vector: { x: 0, y: 1, z: 0 },
+    aspect_ratio: 1,
+    field_of_view: 60,
+  };
+
+  const plane = {
+    location: { x: 6, y: 6, z: 7.5 },
+    direction: { x: 0, y: 0, z: 1 },
+  };
+
+  it("keeps planes given before the world and makes them in go()", async () => {
+    const { created } = stubClipper(components);
+    const viewpoint = viewpoints.create({
+      perspective_camera: camera,
+      clipping_planes: [plane],
+    });
+    expect(created).toHaveLength(0);
+    // Still part of the viewpoint meanwhile.
+    expect(viewpoint.toJSON().clipping_planes).toEqual([plane]);
+
+    viewpoint.world = { camera: fakeOrthoPerspectiveCamera() } as any;
+    await viewpoint.go({ applyVisibility: false });
+    expect(created).toHaveLength(1);
+    expect(viewpoint.clippingPlanes.size).toBe(1);
+    // Unversioned: read as before.
+    expectVector(created[0].normal, [0, 1, 0]);
+
+    // Only once.
+    await viewpoint.go({ applyVisibility: false });
+    expect(created).toHaveLength(1);
+  });
+
+  it("set() without a title keeps the title", () => {
+    const viewpoint = viewpoints.create();
+    viewpoint.title = "Level 2";
+    viewpoint.set({ perspective_camera: camera });
+    expect(viewpoint.title).toBe("Level 2");
+    viewpoint.set({ title: undefined });
+    expect(viewpoint.title).toBeUndefined();
+  });
+});

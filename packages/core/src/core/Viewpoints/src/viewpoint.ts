@@ -209,6 +209,10 @@ export class Viewpoint {
    */
   private _exactProjection = false;
 
+  /** Clipping planes given to set() before the viewpoint had a world. */
+  private _pendingClippingPlanes: { plane: ClippingPlaneData; bcf: boolean }[] =
+    [];
+
   /**
    * Represents the world in which the viewpoint will take effect.
    */
@@ -280,7 +284,9 @@ export class Viewpoint {
    * @param data - An object containing the properties to be set.
    */
   set(data: Partial<BCFViewpoint>) {
-    this.title = data.title;
+    // Properties not included remain unchanged, the title too. An explicit
+    // `title: undefined` still clears it.
+    if ("title" in data) this.title = data.title;
 
     const {
       components,
@@ -359,18 +365,16 @@ export class Viewpoint {
       }
     }
 
-    if (clipping_planes && this.world) {
-      const clipper = this._components.get(Clipper);
-      for (const data of clipping_planes) {
-        const { origin, normal } = this.planeFromJSON(data, bcf);
-        const id = clipper.createFromNormalAndCoplanarPoint(
-          this.world,
-          normal,
-          origin,
-        );
-        this.clippingPlanes.add(id);
-        clipper.list.get(id)!.enabled = false;
-        clipper.list.get(id)!.visible = false;
+    if (clipping_planes) {
+      for (const plane of clipping_planes) {
+        if (this.world) {
+          this.createClippingPlane(this.world, plane, bcf);
+        } else {
+          // No world yet (Viewpoints.create(data) and BCFTopics.load give it
+          // after the constructor ran set()): keep the plane and make it in
+          // go(), instead of dropping it.
+          this._pendingClippingPlanes.push({ plane, bcf });
+        }
       }
     }
 
@@ -414,6 +418,8 @@ export class Viewpoint {
         clippingsVisibility: true,
         ..._config,
       };
+
+    this.createPendingClippingPlanes();
 
     // Switching to perspective is async (it ends with a zoomTo), so wait for
     // it before moving the camera.
@@ -690,6 +696,7 @@ export class Viewpoint {
    * from the associated `Clipper` component.
    */
   updateClippingPlanes() {
+    this._pendingClippingPlanes = [];
     this.clippingPlanes.clear();
     const clipper = this._components.get(Clipper);
     for (const [id, plane] of clipper.list) {
@@ -831,6 +838,28 @@ export class Viewpoint {
     }
 
     return `<Coloring />`;
+  }
+
+  private createClippingPlane(
+    world: World,
+    data: ClippingPlaneData,
+    bcf: boolean,
+  ) {
+    const clipper = this._components.get(Clipper);
+    const { origin, normal } = this.planeFromJSON(data, bcf);
+    const id = clipper.createFromNormalAndCoplanarPoint(world, normal, origin);
+    this.clippingPlanes.add(id);
+    clipper.list.get(id)!.enabled = false;
+    clipper.list.get(id)!.visible = false;
+  }
+
+  private createPendingClippingPlanes() {
+    if (!this.world || this._pendingClippingPlanes.length === 0) return;
+    const pending = this._pendingClippingPlanes;
+    this._pendingClippingPlanes = [];
+    for (const { plane, bcf } of pending) {
+      this.createClippingPlane(this.world, plane, bcf);
+    }
   }
 
   private get _baseMatrix() {
@@ -978,6 +1007,16 @@ export class Viewpoint {
         })
         .filter((plane) => plane !== null) as ClippingPlaneData[],
     };
+
+    // Planes not made yet (no world so far) are still part of the viewpoint.
+    for (const { plane, bcf: planeIsBCF } of this._pendingClippingPlanes) {
+      if (planeIsBCF === bcf) {
+        result.clipping_planes!.push(plane);
+        continue;
+      }
+      const { origin, normal } = this.planeFromJSON(plane, planeIsBCF);
+      result.clipping_planes!.push(this.planeToJSON(origin, normal, bcf));
+    }
 
     if (bcf) {
       result.format_version = Viewpoint.jsonFormatVersion;

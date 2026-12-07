@@ -1,5 +1,4 @@
 import JSZip from "jszip";
-import * as THREE from "three";
 import { XMLParser } from "fast-xml-parser";
 import { DataMap } from "@thatopen/fragments";
 import {
@@ -656,30 +655,21 @@ export class BCFTopics
         const camera =
           visualizationInfo.PerspectiveCamera ??
           visualizationInfo.OrthogonalCamera;
-        const { CameraViewPoint, CameraDirection } = camera;
+        const { CameraViewPoint, CameraDirection, CameraUpVector } = camera;
 
-        const position = new THREE.Vector3(
-          Number(CameraViewPoint.X),
-          Number(CameraViewPoint.Z),
-          Number(-CameraViewPoint.Y),
-        );
-
-        const direction = new THREE.Vector3(
-          Number(CameraDirection.X),
-          Number(CameraDirection.Z),
-          Number(-CameraDirection.Y),
-        );
+        // Passed on in BCF axes as format_version 2 (below); Viewpoint.set()
+        // converts them to the three.js axes.
+        const vector = (v: any) => ({
+          x: Number(v?.X ?? 0),
+          y: Number(v?.Y ?? 0),
+          z: Number(v?.Z ?? 0),
+        });
 
         const viewpointCamera: ViewpointCamera = {
-          camera_view_point: { x: position.x, y: position.y, z: position.z },
-          camera_direction: { x: direction.x, y: direction.y, z: direction.z },
+          camera_view_point: vector(CameraViewPoint),
+          camera_direction: vector(CameraDirection),
           aspect_ratio: "AspectRatio" in camera ? camera.AspectRatio : 1,
-          // TODO: Better define camera_up_vector
-          camera_up_vector: {
-            x: 0,
-            y: 0,
-            z: 0,
-          },
+          camera_up_vector: vector(CameraUpVector),
         };
 
         if ("ViewToWorldScale" in camera) {
@@ -701,18 +691,34 @@ export class BCFTopics
         const planes: any[] = Array.isArray(ClippingPlanes.ClippingPlane)
           ? ClippingPlanes.ClippingPlane
           : [ClippingPlanes.ClippingPlane];
-        const clippingPlanes: ViewpointClippingPlane[] = planes.map(
-          ({ Location, Direction }) => {
+        // BCF-XML tags are <Location><X>...</X>, kept as they are by the parser.
+        const clippingPlanes: ViewpointClippingPlane[] = planes
+          .filter((plane) => plane?.Location && plane?.Direction)
+          .map(({ Location, Direction }) => {
             return {
-              location: { x: Location.x, y: Location.y, z: Location.z },
-              direction: { x: Direction.x, y: Direction.y, z: Direction.z },
+              location: {
+                x: Number(Location.X),
+                y: Number(Location.Y),
+                z: Number(Location.Z),
+              },
+              direction: {
+                x: Number(Direction.X),
+                y: Number(Direction.Y),
+                z: Number(Direction.Z),
+              },
             };
-          },
-        );
+          });
         bcfViewpoint.clipping_planes = clippingPlanes;
       }
 
+      // The values above are BCF's own: Z up, model coordinates, clipping
+      // plane directions pointing to the clipped half.
+      bcfViewpoint.format_version = Viewpoint.jsonFormatVersion;
+
       const viewpoint = new Viewpoint(this.components, bcfViewpoint);
+      // Like Viewpoints.create(), so go() works on imported viewpoints. Their
+      // clipping planes are made the first time go() runs with a world.
+      viewpoint.world = viewpoints.world;
       createdViewpoints.push(viewpoint);
     }
 
