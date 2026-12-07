@@ -186,6 +186,48 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     this.wake();
   }
 
+  private _retainTiles = false;
+  /** The models whose items were last handed to `retainItems` (so they can be released). */
+  private _retainedModels = new Set<string>();
+
+  /**
+   * Keeps the tiles of the outlined items in memory when the camera moves away, so their outline does not
+   * disappear when the tile cache goes over budget (#303). Off by default: it costs up to 25 % more tile memory
+   * while items are outlined. Needs a fragments version with `FragmentsModel.retainItems`; without it, it does nothing.
+   */
+  get retainTiles() {
+    return this._retainTiles;
+  }
+
+  set retainTiles(value: boolean) {
+    if (this._retainTiles === value) return;
+    this._retainTiles = value;
+    this.syncRetained();
+  }
+
+  /** Hands the union of every group's items to each model's `retainItems` (or releases them). */
+  private syncRetained() {
+    const fragments = this.components.get(OBC.FragmentsManager);
+    if (!fragments.initialized) return;
+    const wanted = new Map<string, Set<number>>();
+    if (this._retainTiles) {
+      for (const [, state] of this._groups) {
+        for (const [modelId, ids] of Object.entries(state.map)) {
+          let set = wanted.get(modelId);
+          if (!set) wanted.set(modelId, (set = new Set()));
+          for (const id of ids) set.add(id);
+        }
+      }
+    }
+    for (const modelId of new Set([...this._retainedModels, ...wanted.keys()])) {
+      const model = fragments.list.get(modelId) as { retainItems?: (ids: number[] | null) => Promise<void> } | undefined;
+      if (!model?.retainItems) continue;
+      const ids = wanted.get(modelId);
+      model.retainItems(ids && ids.size ? [...ids] : null).catch(() => undefined);
+    }
+    this._retainedModels = new Set(wanted.keys());
+  }
+
   private _resolutionScale = 1;
 
   /**
@@ -314,6 +356,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
 
     this.detachAll(group, name);
     this._groups.delete(name);
+    this.syncRetained();
 
     if (this.world?.renderer) {
       this.getRenderer().postproduction.outlinePass.removeGroup(name);
@@ -393,6 +436,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
       state.activeStyles.clear();
       this.detachAll(state, group);
       if (group === DEFAULT_GROUP) this.cleanPoints();
+      this.syncRetained();
       return;
     }
 
@@ -402,6 +446,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
       this.detachAll(state, name);
     }
     this.cleanPoints();
+    this.syncRetained();
   }
 
   /** {@link Disposable.dispose} */
@@ -533,6 +578,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
    * callers awaiting it resume once the outline reflects their change.
    */
   private updateGroup(name: string): Promise<void> {
+    this.syncRetained();
     const state = this.ensureGroup(name);
     const revision = ++state.revision;
     state.update = this.trackSync(name, state, revision)
