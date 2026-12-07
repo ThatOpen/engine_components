@@ -128,6 +128,10 @@ export class Marker extends OBC.Component implements OBC.Disposable {
 
   private _worldEvents = new Map<string, () => void>();
 
+  // Worlds whose clusters must be rebuilt after merged markers were deleted.
+  // Rebuilt once per task, so deleting many markers in a row reclusters once.
+  private _pendingRecluster = new Set<OBC.World>();
+
   private _setupWorlds = new Set<string>();
 
   /**
@@ -222,15 +226,7 @@ export class Marker extends OBC.Component implements OBC.Disposable {
       marker.label.dispose();
       markers.delete(id);
 
-      if (marker.merged) {
-        const { world } = marker.label;
-        if (this.autoCluster) {
-          this.cluster(world);
-        } else {
-          this.resetMarkers(world);
-          this.removeMergeMarkers(world);
-        }
-      }
+      if (marker.merged) this.scheduleRecluster(marker.label.world);
     }
   }
 
@@ -381,6 +377,21 @@ export class Marker extends OBC.Component implements OBC.Disposable {
       this._worldEvents.set(world.uuid, event);
     }
     return this._worldEvents.get(world.uuid)!;
+  }
+
+  private scheduleRecluster(world: OBC.World) {
+    if (this._pendingRecluster.has(world)) return;
+    this._pendingRecluster.add(world);
+    queueMicrotask(() => {
+      this._pendingRecluster.delete(world);
+      if (world.isDisposing) return;
+      if (this.autoCluster) {
+        this.cluster(world);
+      } else {
+        this.resetMarkers(world);
+        this.removeMergeMarkers(world);
+      }
+    });
   }
 
   private resetMarkers(world: OBC.World) {
