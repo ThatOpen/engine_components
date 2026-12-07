@@ -547,7 +547,10 @@ export class Viewpoint {
       }
       return null;
     }
-    if ("view_to_world_scale" in this.camera) {
+    // The switch to orthographic can be refused (first person mode); never
+    // zoom the perspective camera with an orthographic scale.
+    const isOrtho = camera.three === camera.threeOrtho;
+    if ("view_to_world_scale" in this.camera && isOrtho) {
       const scale = Number(this.camera.view_to_world_scale);
       const { top, bottom } = camera.threeOrtho;
       const zoom = (top - bottom) / scale;

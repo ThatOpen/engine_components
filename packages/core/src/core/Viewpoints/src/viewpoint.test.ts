@@ -181,6 +181,7 @@ describe("Viewpoint projection settings (#850)", () => {
     await viewpoint.updateCamera(false);
 
     const camera = fakeOrthoPerspectiveCamera(); // frustum height 100
+    (camera as any).three = camera.threeOrtho; // switched to orthographic
     viewpoint.world = { camera } as any;
     await viewpoint.go({
       applyClippings: false,
