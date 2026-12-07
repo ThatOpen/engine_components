@@ -41,6 +41,39 @@ export class OrthoPerspectiveCamera extends SimpleCamera {
 
   private previousSize: THREE.Vector2 | null = null;
 
+  private _orbitMinDistance = 1;
+
+  private _orbitMaxDistance = 300;
+
+  /**
+   * Closest the orbit navigation lets the camera get to its target. Applied
+   * whenever the Orbit mode is activated, and right away if it is active.
+   * Defaults to 1.
+   */
+  get orbitMinDistance() {
+    return this._orbitMinDistance;
+  }
+
+  set orbitMinDistance(value: number) {
+    this._orbitMinDistance = value;
+    if (this._mode?.id === "Orbit") this.controls.minDistance = value;
+  }
+
+  /**
+   * Farthest the orbit navigation lets the camera get from its target.
+   * Applied whenever the Orbit mode is activated, and right away if it is
+   * active. Defaults to 300; set `Infinity` for unlimited zoom out, for
+   * example for large sites or federated models far apart.
+   */
+  get orbitMaxDistance() {
+    return this._orbitMaxDistance;
+  }
+
+  set orbitMaxDistance(value: number) {
+    this._orbitMaxDistance = value;
+    if (this._mode?.id === "Orbit") this.controls.maxDistance = value;
+  }
+
   /**
    * Getter for the current navigation mode.
    * Throws an error if the mode is not found or the camera is not initialized.
