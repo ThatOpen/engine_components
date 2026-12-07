@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { syncLocalClippingPlanes } from "./local-clipping";
 import {
   Pass,
   FullScreenQuad,
@@ -97,8 +98,13 @@ export class GlossPass extends Pass {
     this.glossBuffer = this.newRenderTarget();
 
     const glossMaterial = getProjectedNormalMaterial();
-    // Note: clippingPlanes would need to be set separately if needed
+    // (Local section planes are set on it each frame: `syncClippingPlanes`.)
     this.glossOverrideMaterial = glossMaterial;
+  }
+
+  /** The renderer's local section planes onto the material this pass draws with (#838). */
+  syncClippingPlanes(local: THREE.Plane[] | null) {
+    syncLocalClippingPlanes(this.glossOverrideMaterial, local);
   }
 
   dispose() {
