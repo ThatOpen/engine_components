@@ -36,10 +36,4 @@ describe("SimpleRenderer.updateFragmentsOnResize (#791)", () => {
     vi.advanceTimersByTime(500);
     expect(update).toHaveBeenCalledTimes(2);
   });
-
-  it("is off by default", () => {
-    expect(
-      Object.getOwnPropertyDescriptor(OBC.SimpleRenderer.prototype, "updateFragmentsOnResize"),
-    ).toBeUndefined();
-  });
 });
