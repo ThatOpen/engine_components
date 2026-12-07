@@ -169,6 +169,15 @@ export class Viewpoint {
   private _world: World | null = null;
 
   /**
+   * True when the stored field of view / view to world scale is known to be
+   * exact (captured by `updateCamera()`, imported from BCF-XML or read from
+   * versioned JSON), so `go()` can restore it. Unversioned JSON saved by
+   * older versions may hold a wrong orthographic scale, so for that data
+   * `go()` keeps the old behaviour and leaves the projection settings alone.
+   */
+  private _exactProjection = false;
+
+  /**
    * Represents the world in which the viewpoint will take effect.
    */
   set world(value: World | null) {
@@ -306,6 +315,7 @@ export class Viewpoint {
 
     if (perspective_camera || orthogonal_camera) {
       this.camera = perspective_camera ?? orthogonal_camera!;
+      this._exactProjection = false;
     }
 
     if (clipping_planes && this.world) {
@@ -374,7 +384,9 @@ export class Viewpoint {
         ..._config,
       };
 
-    camera.projection.set(this.projection);
+    // Switching to perspective is async (it ends with a zoomTo), so wait for
+    // it before moving the camera.
+    await camera.projection.set(this.projection);
 
     const basePosition = new THREE.Vector3(
       this.camera.camera_view_point.x,
@@ -424,7 +436,37 @@ export class Viewpoint {
       ),
     );
 
+    if (this._exactProjection) {
+      const zoom = this.applyProjectionSettings(camera);
+      if (zoom !== null) {
+        promises.push(camera.controls.zoomTo(zoom, transition));
+      }
+    }
+
     await Promise.all(promises);
+  }
+
+  /**
+   * Restores the field of view of a perspective viewpoint. For an
+   * orthographic one, returns the zoom that shows `view_to_world_scale`
+   * (the visible height) with the current frustum, or null.
+   */
+  private applyProjectionSettings(camera: OrthoPerspectiveCamera) {
+    if ("field_of_view" in this.camera) {
+      const fov = Number(this.camera.field_of_view);
+      if (Number.isFinite(fov) && fov > 0 && fov < 180) {
+        camera.threePersp.fov = fov;
+        camera.threePersp.updateProjectionMatrix();
+      }
+      return null;
+    }
+    if ("view_to_world_scale" in this.camera) {
+      const scale = Number(this.camera.view_to_world_scale);
+      const { top, bottom } = camera.threeOrtho;
+      const zoom = (top - bottom) / scale;
+      if (Number.isFinite(zoom) && zoom > 0) return zoom;
+    }
+    return null;
   }
 
   /**
@@ -473,11 +515,16 @@ export class Viewpoint {
           field_of_view: threeCamera.fov,
         };
       } else if (threeCamera instanceof THREE.OrthographicCamera) {
+        // The orthographic camera zooms through `zoom`, so the visible height
+        // is the frustum height divided by it.
         this.camera = {
           ...partialCamera,
-          view_to_world_scale: threeCamera.top - threeCamera.bottom,
+          view_to_world_scale:
+            (threeCamera.top - threeCamera.bottom) / (threeCamera.zoom || 1),
         };
       }
+
+      this._exactProjection = true;
 
       if (takeSnapshot) {
         const manager = this._components.get(Viewpoints);
