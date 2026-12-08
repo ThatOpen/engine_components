@@ -109,12 +109,9 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     // A disabled tool never picks: the pick would show the snap marker.
     if (!this.enabled) return;
 
-    // Prefer the latest per-frame pick (matches what the snap marker
-    // is showing), fall back to a fresh pick when the user clicks
-    // before any pointer-move has fired in this session.
-    const pickResult =
-      this.lastPick ??
-      (await this._vertexPicker.get({ snappingClasses: this.snappings }));
+    // The pick for where the click is: the per-frame pick if it is
+    // current, else the one in flight or a new one.
+    const pickResult = await this.currentPick();
 
     // Disabled or disposed while the pick was pending.
     if (!this.enabled) return;
@@ -152,12 +149,11 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     }
   }
 
-  private updatePreviewLine() {
+  private updatePreviewLine(pickResult: any = this.lastPick) {
     if (!this.world) {
       throw new Error("Measurement: world is need!");
     }
 
-    const pickResult = this.lastPick;
 
     if (this.mode === "free") {
       if (!pickResult?.point) return;
@@ -214,22 +210,55 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     }
   }
 
-  /** Whether the latest pick actually resolved to an edge. */
-  private hasEdgeUnderCursor() {
-    const pick = this.lastPick as any;
+  /** Whether the given pick (by default the latest) resolved to an edge. */
+  private hasEdgeUnderCursor(pick: any = this.lastPick) {
     return !!(pick?.snappedEdgeP1 && pick?.snappedEdgeP2);
   }
 
+  /** The click that ends a measurement while its pick is pending. A
+   *  second click in that window joins it instead of committing twice. */
+  private _pendingEnd: Promise<void> | null = null;
+
   create = async () => {
     if (!this.enabled) return;
+    if (this._pendingPreview) {
+      await this._pendingPreview;
+      return;
+    }
     if (!this._temp.isDragging) {
       await this.initPreview();
       return;
     }
-    this.endCreation();
+    if (!this._pendingEnd) {
+      this._pendingEnd = this.endAtCurrentPick().finally(() => {
+        this._pendingEnd = null;
+      });
+    }
+    await this._pendingEnd;
   };
 
+  /** Ends the measurement at the pointer's position at click time, not
+   *  at the last per-frame pick, which may still be for an earlier one. */
+  private async endAtCurrentPick() {
+    let pick: any = null;
+    try {
+      pick = await this.currentPick();
+    } catch {
+      pick = null;
+    }
+    // Disabled, cancelled or disposed while the pick was pending.
+    if (!this.enabled || !this._temp.isDragging || !this._temp.dimension) {
+      return;
+    }
+    if (pick) this.updatePreviewLine(pick);
+    this.commit(pick ?? this.lastPick);
+  }
+
   endCreation = () => {
+    this.commit(this.lastPick);
+  };
+
+  private commit(pick: any) {
     if (!this.enabled) return;
     if (!this._temp.dimension) return;
     // In edge mode the preview dimension lives for as long as the tool is
@@ -238,7 +267,7 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
     // already left: either because it's over empty space, or because we're
     // inside the EDGE_MISS_TOLERANCE grace window that keeps the preview
     // visible through a few null picks.
-    if (this.mode === "edge" && !this.hasEdgeUnderCursor()) return;
+    if (this.mode === "edge" && !this.hasEdgeUnderCursor(pick)) return;
     this.list.add(this._temp.line.clone());
     if (this.mode === "free") {
       this._temp.dimension.dispose();
@@ -246,7 +275,7 @@ export class LengthMeasurement extends Measurement<Line, "length"> {
       this._temp.isDragging = false;
       this._temp.startNormal = undefined;
     }
-  };
+  }
 
   cancelCreation = () => {
     if (!this.enabled) return;

@@ -183,8 +183,49 @@ export abstract class Measurement<
   private _eventsContainer: HTMLElement | null = null;
   private _eventsControls: any = null;
 
+  /** Bumped on every pointer move. A pick belongs to the pointer
+   *  position of the move count it was started at. */
+  private _moveCount = 0;
+
+  /** Move count of the pick held in {@link lastPick}. */
+  private _lastPickMove = 0;
+
+  /** The per-frame pick currently in flight, with the move count it
+   *  was started at. */
+  private _pickInFlight: { move: number; result: Promise<any> } | null = null;
+
+  /**
+   * A pick for the pointer's current position. `lastPick` lags the
+   * pointer by up to a frame plus the pick's own latency, so a click
+   * right after a move would otherwise use the position before the move.
+   * Reuses `lastPick` if no move happened since its pick started, joins
+   * the in-flight pick if it started after the last move, and otherwise
+   * picks now.
+   */
+  protected async currentPick(): Promise<any> {
+    const move = this._moveCount;
+    if (this._lastPickMove === move && this.lastPick) return this.lastPick;
+    const inFlight = this._pickInFlight;
+    if (inFlight && inFlight.move === move) {
+      try {
+        return await inFlight.result;
+      } catch {
+        return null;
+      }
+    }
+    const result = await this._vertexPicker.get({
+      snappingClasses: this.snappings,
+    });
+    if (this.enabled && this._moveCount === move) {
+      this.lastPick = result;
+      this._lastPickMove = move;
+    }
+    return result;
+  }
+
   private onMove = () => {
     if (!this.enabled) return;
+    this._moveCount++;
 
     if (this.pointerStopTimeout !== null) {
       clearTimeout(this.pointerStopTimeout);
@@ -231,15 +272,22 @@ export abstract class Measurement<
         // would also waste GPU readback while the renderer is busy
         // re-drawing for camera motion.
         if (this._cameraInteracting) return;
+        const move = this._moveCount;
+        const result = this._vertexPicker.get({
+          snappingClasses: this.snappings,
+        });
+        const inFlight = { move, result };
+        this._pickInFlight = inFlight;
         try {
-          this.lastPick = await this._vertexPicker.get({
-            snappingClasses: this.snappings,
-          });
+          this.lastPick = await result;
         } catch {
           // Picker errors are non-fatal; a transient world /
           // fragments race shouldn't bubble.
           this.lastPick = null;
+        } finally {
+          if (this._pickInFlight === inFlight) this._pickInFlight = null;
         }
+        this._lastPickMove = move;
         // Disabled while the pick was in flight: the picker has just
         // shown the marker for a tool that is off.
         if (!this.enabled) {
@@ -348,8 +396,9 @@ export abstract class Measurement<
         this._onCtrlStart = () => {
           this._cameraInteracting = true;
           // The pick from before the drag points at whatever was under
-          // the cursor then, not now.
+          // the cursor then, not now. Neither does one still in flight.
           this.lastPick = null;
+          this._moveCount++;
           hideMarker();
         };
         this._onCtrlEnd = () => {
@@ -368,6 +417,7 @@ export abstract class Measurement<
       this._onWheel = () => {
         this._cameraInteracting = true;
         this.lastPick = null;
+        this._moveCount++;
         hideMarker();
         if (this._wheelIdleTimer !== null) clearTimeout(this._wheelIdleTimer);
         if (this.cameraStopDelay <= 0) {

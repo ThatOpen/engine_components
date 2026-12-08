@@ -69,6 +69,7 @@ const setup = () => {
     created++;
     const dimension = {
       visible: true,
+      createBoundingBox: () => {},
       dispose: () => live.delete(dimension),
     };
     live.add(dimension);
@@ -187,6 +188,50 @@ describe("LengthMeasurement.create while a pick is pending (#832)", () => {
     expect(t.created()).toBe(1);
     t.measurer.cancelCreation();
     expect(t.live.size).toBe(0);
+  });
+});
+
+describe("LengthMeasurement click right after a move", () => {
+  const nextFrame = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  const measureAfterMove = async (letFramePickStart: boolean) => {
+    const t = setup();
+    const m = t.measurer as any;
+    t.measurer.enabled = true;
+    // First click at A, with the pointer resting there.
+    const first = t.measurer.create();
+    t.resolvePicks({ point: new THREE.Vector3(0, 0, 0) });
+    await first;
+    // Move to B and click before the pick for B has resolved.
+    m.onMove();
+    if (letFramePickStart) await nextFrame();
+    const second = t.measurer.create();
+    t.resolvePicks({ point: new THREE.Vector3(3, 4, 0) });
+    await second;
+    return [...t.measurer.list].map((line) => line.distance());
+  };
+
+  it("measures to the click's position when the frame pick has not started", async () => {
+    expect(await measureAfterMove(false)).toEqual([5]);
+  });
+
+  it("measures to the click's position when the frame pick is in flight", async () => {
+    expect(await measureAfterMove(true)).toEqual([5]);
+  });
+
+  it("commits once for a double click while the end pick is pending", async () => {
+    const t = setup();
+    const m = t.measurer as any;
+    t.measurer.enabled = true;
+    const first = t.measurer.create();
+    t.resolvePicks({ point: new THREE.Vector3(0, 0, 0) });
+    await first;
+    m.onMove();
+    const a = t.measurer.create();
+    const b = t.measurer.create();
+    t.resolvePicks({ point: new THREE.Vector3(3, 4, 0) });
+    await Promise.all([a, b]);
+    expect(t.measurer.list.size).toBe(1);
   });
 });
 
