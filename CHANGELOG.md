@@ -11,7 +11,8 @@
 - Mouse tracks pointerdown, so taps read their own position (#882).
 - FastModelPicker picks what is drawn, on WebGL and WebGPU: side and polygon offset of each mesh's own material (#879).
 - FastModelPicker on WebGPU: picking and snapping work again (the pick materials are never blended).
-- Viewpoint snapshots work on WebGPU (drawn into a render target; the scene only, without postproduction) (#858).
+- Viewpoint snapshots work on WebGPU: the frame already drawn where the renderer gives it (`screenshot()`), otherwise the scene drawn into a render target; no picture on a lost device (#858).
+- Viewpoint `toJSON()` writes the snapshot as the base64 of its bytes (it wrote the base64 of the text "137,80,78,...", no image).
 - FastModelPicker: axis-aligned normals decode exactly, so a clipping plane made on a flat face is no longer tilted by ~0.2 degrees.
 - Viewpoints: field of view and orthographic height restored (#850), position honours the base coordination matrix (#862), real camera up vector (#861), clipping planes kept and BCF-XML planes read (#863).
 - BCF export is well formed (escaping, `<Exceptions>`, header) and BCF 3.0 colours are read (#825, #826).
