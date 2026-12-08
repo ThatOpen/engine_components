@@ -366,18 +366,14 @@ function renderPaperSpace() {
   paperRenderer.setPixelRatio(dpr);
   paperRenderer.setSize(totalW, totalH);
 
-  // WebGL scissor/viewport calls use physical pixels, not CSS pixels.
-  // We round to integers to prevent subpixel misalignment between adjacent regions.
-  const W    = Math.round(totalW   * dpr);
-  const H    = Math.round(totalH   * dpr);
-  const padD = Math.round(PAPER_PAD * dpr);
-
+  // Viewport and scissor calls take CSS pixels: the renderer applies the
+  // pixel ratio itself. All the sizes here are whole CSS pixels.
   paperRenderer.setScissorTest(true);
 
   // Clear full canvas to transparent so CSS grid shows through.
   paperRenderer.setClearColor(0x000000, 0);
-  paperRenderer.setViewport(0, 0, W, H);
-  paperRenderer.setScissor(0, 0, W, H);
+  paperRenderer.setViewport(0, 0, totalW, totalH);
+  paperRenderer.setScissor(0, 0, totalW, totalH);
   paperRenderer.clear();
 
   // Each viewport gets an opaque white background then its scene render.
@@ -387,19 +383,15 @@ function renderPaperSpace() {
   for (let i = 0; i < viewportEntries.length; i++) {
     const { id, viewport, borderEl } = viewportEntries[i];
     const { w, h } = vpDims[i];
-    const wd = Math.round(w * dpr);
-    const hd = Math.round(h * dpr);
-    const xd = Math.round(xOffset * dpr);
 
+    // WebGL counts y from the bottom of the canvas, WebGPU from the top.
+    const y = paperUsesWebGPU ? PAPER_PAD : totalH - PAPER_PAD - h;
+    paperRenderer.setViewport(xOffset, y, w, h);
+    paperRenderer.setScissor(xOffset, y, w, h);
     if (paperUsesWebGPU) {
-      // WebGPU counts y from the top of the canvas and takes CSS pixels
-      // (it applies the pixel ratio itself).
-      paperRenderer.setViewport(xOffset, PAPER_PAD, w, h);
-      paperRenderer.setScissor(xOffset, PAPER_PAD, w, h);
+      // WebGPU clears ignore the scissor: draw the background as a quad.
       paperRenderer.render(paperFill, paperFillCamera);
     } else {
-      paperRenderer.setViewport(xd, H - padD - hd, wd, hd);
-      paperRenderer.setScissor(xd, H - padD - hd, wd, hd);
       paperRenderer.clear();
     }
     paperRenderer.render(world.scene.three, viewport.camera);
