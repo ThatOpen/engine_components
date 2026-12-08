@@ -90,7 +90,7 @@ const setup = () => {
       ]);
     }
   };
-  return { outliner, calls, answer, deleteTile };
+  return { outliner, calls, answer, deleteTile, pending, world };
 };
 
 describe("Outliner", () => {
@@ -161,21 +161,54 @@ describe("Outliner", () => {
   });
 
   it("asks once more after a sync, however many tiles stream during it (#837)", async () => {
-    const t = setup();
-    const { outliner, answer } = t;
+    const { outliner, answer, pending } = setup();
     outliner.create("g");
-    const queries = () => (outliner as any)._groups.get("g").inFlight;
     const done = outliner.addItems({ m: new Set([1]) }, "g");
     await new Promise((resolve) => setTimeout(resolve, 0));
     for (let i = 0; i < 10; i++) (outliner as any).resyncModel("m");
-    expect(queries()).toBe(1);
+    expect(pending.length).toBe(1);
     answer();
     await done;
     await new Promise((resolve) => setTimeout(resolve, 0));
     // The one follow-up.
-    expect(queries()).toBe(1);
+    expect(pending.length).toBe(1);
     answer();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(queries()).toBe(0);
+    expect(pending.length).toBe(0);
+  });
+
+  it("an add made while a sync runs settles once the outline has it (#837)", async () => {
+    const { outliner, answer, pending } = setup();
+    outliner.create("g");
+    void outliner.addItems({ m: new Set([1]) }, "g");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let settled = false;
+    const second = outliner.addItems({ m: new Set([2]) }, "g").then(() => {
+      settled = true;
+    });
+    answer(); // the first sync, which started before item 2 was added
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    expect(pending.length).toBe(1);
+    answer();
+    await second;
+    expect(settled).toBe(true);
+  });
+
+  it("asks for a frame only when what is outlined changed", async () => {
+    const { outliner, answer, world } = setup();
+    outliner.create("g");
+    const done = outliner.addItems({ m: new Set([1]) }, "g");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer();
+    await done;
+    expect(world.renderer.needsUpdate).toBe(true);
+    world.renderer.needsUpdate = false;
+    // The tiles streamed, but the same chunks come back.
+    (outliner as any).resyncModel("m");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(world.renderer.needsUpdate).toBe(false);
   });
 });
