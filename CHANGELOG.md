@@ -1,5 +1,44 @@
 # Changelog
 
+## components 3.6.1 / components-front 3.6.2 (2026-12-09)
+
+### @thatopen/components 3.6.1
+
+#### Fixes
+- Builds with Next.js: WebGPU-only three members are read through an internal reference (#847, three part).
+- ClipEdges / ClipStyler: `update()` resolves once sections are computed (#873), `dispose()` fires `onDisposed` (#876), removed models drop their sections (#877), linked sections follow their plane's enabled state (#878), only used segments are drawn (#874).
+- SimplePlane helper stays aligned and keeps its own vector copies (#885).
+- Mouse tracks pointerdown, so taps read their own position (#882).
+- FastModelPicker picks what is drawn: side and polygon offset of each mesh's own material (#879).
+- FastModelPicker on WebGPU: picking and snapping work again (the pick materials are never blended).
+- Viewpoints: field of view and orthographic height restored (#850), position honours the base coordination matrix (#862), real camera up vector (#861), clipping planes kept and BCF-XML planes read (#863).
+- BCF export is well formed (escaping, `<Exceptions>`, header) and BCF 3.0 colours are read (#825, #826).
+- Clipper and Outliner teardown after the world is disposed no longer throws (#844, thanks zzoraemon043).
+- IDS: minOccurs/maxOccurs kept on load and export (#851, thanks Helen); applicable items fetched once per run (#866, thanks havs-mc); a single xs:enumeration and several xs:pattern load (#872, thanks 3adoshka).
+- fast-xml-parser 5.12.1 (#868).
+
+#### Opt-in (defaults unchanged)
+- `camera.orbitMaxDistance` / `orbitMinDistance` (#770), `renderer.updateFragmentsOnResize` (#791), `edgeProjector.exactThinMeshCheck` (#846), `viewpoints.config.bcfCompliantJSON` (#860), viewpoint snapshots through postproduction (#858), `bcfTopics.config.schemaCompliantExport` (#826).
+
+#### Behaviour notes
+- Hoverer `onHoverEnded` fires when the hover really ends (#875).
+- `highlighter.selection` also lists the edited copy of a model under the parent's ids (#845).
+- A clipping plane keeps its own copies of the vectors passed to it (#885).
+- BCF import decodes escaped text such as `&amp;amp;` (#826).
+- `await edges.update()` can reject where it used to resolve (#873).
+
+### @thatopen/components-front 3.6.2
+
+#### Fixes
+- Builds with Next.js (#847, three part).
+- Hoverer and VolumeMeasurement highlight the picked item on tiles with a compacted index (#886).
+- Gloss pass follows the camera after a projection change (#880) and no longer darkens the background (#881).
+- Edge, AO and gloss passes are cut by local clipping planes too (#838).
+- LengthMeasurement: no snap marker while disabled (#871); per-line colour, edge cache, picks after a camera move (#840).
+- Outliner: tile proxies detach with the tile (#836); awaited updates settle while tiles stream (#837).
+- Marker clustering stays local to its world, and deleting many markers reclusters once (#870, thanks rayw-lab).
+- SlopeAnnotationsTool label stays readable (#849).
+
 ## [3.4.0](https://github.com/ThatOpen/engine_components/compare/v3.3.2...v3.4.0) (2026-04-09)
 
 
