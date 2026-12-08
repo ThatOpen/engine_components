@@ -221,8 +221,15 @@ export class IDSSpecifications extends Component {
         specification.instructions = instructions;
         specification.requirementsDescription = requirementsDescription;
         const { minOccurs, maxOccurs } = applicability ?? {};
-        if (typeof minOccurs === "number") specification.minOccurs = minOccurs;
-        if (typeof maxOccurs === "number") specification.maxOccurs = maxOccurs;
+        // Attribute values are kept as text ("0", "1", "unbounded").
+        const occurs = (value: unknown) =>
+          typeof value === "string" && /^\d+$/.test(value.trim())
+            ? Number(value)
+            : undefined;
+        const min = occurs(minOccurs);
+        const max = occurs(maxOccurs);
+        if (min !== undefined) specification.minOccurs = min;
+        if (max !== undefined) specification.maxOccurs = max;
         specification.applicability.add(...applicabilities);
         specification.requirements.add(...reqs);
         result.push(specification);
