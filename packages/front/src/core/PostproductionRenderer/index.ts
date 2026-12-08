@@ -918,6 +918,93 @@ export class PostproductionRenderer extends RendererWith2D {
     this.onAfterUpdate.trigger();
   }
 
+  /**
+   * The picture as it is shown, without `preserveDrawingBuffer`: a frame is
+   * asked for and the canvas read in the same turn it is drawn, before the
+   * browser shows it and lets it go. The composed picture, postproduction
+   * and all, WebGL or WebGPU alike. Only a frame at full resolution with
+   * every pipeline made counts (one drawn while moving, or with a pipeline
+   * still being made aside, asks for another). Rejects when no such frame
+   * comes within `timeoutMs` (5000 by default).
+   *
+   * `type` and `quality` are those of `HTMLCanvasElement.toBlob` (PNG by
+   * default). `width` and `height` give the picture that size, in pixels:
+   * the frame as shown, resampled (one of them alone keeps the canvas's
+   * proportions). It is not drawn again at that size, so a size above the
+   * canvas's is no sharper than it.
+   */
+  async screenshot(
+    options: {
+      type?: string;
+      quality?: number;
+      timeoutMs?: number;
+      width?: number;
+      height?: number;
+    } = {},
+  ): Promise<Blob> {
+    const shown = await this._screenshotAsShown(options);
+    const { width, height, type = "image/png", quality } = options;
+    if (!width && !height) return shown;
+    const picture = await createImageBitmap(shown);
+    const w = Math.max(
+      1,
+      Math.round(width ?? (picture.width * height!) / picture.height),
+    );
+    const h = Math.max(
+      1,
+      Math.round(height ?? (picture.height * width!) / picture.width),
+    );
+    if (w === picture.width && h === picture.height) {
+      picture.close();
+      return shown;
+    }
+    const sized = new OffscreenCanvas(w, h);
+    const context = sized.getContext("2d")!;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(picture, 0, 0, w, h);
+    picture.close();
+    return sized.convertToBlob({ type, quality });
+  }
+
+  private _screenshotAsShown(options: {
+    type?: string;
+    quality?: number;
+    timeoutMs?: number;
+  }): Promise<Blob> {
+    const canvas = this.three.domElement as HTMLCanvasElement;
+    const { type = "image/png", quality, timeoutMs = 5000 } = options;
+    return new Promise<Blob>((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.onAfterUpdate.remove(take);
+      };
+      const timer = setTimeout(() => {
+        done();
+        reject(new Error("screenshot: no frame was drawn in time"));
+      }, timeoutMs);
+      const take = () => {
+        if (
+          this.movingResolution.active === "low" ||
+          this.pipelinesBeingMade > 0
+        ) {
+          this.needsUpdate = true;
+          return;
+        }
+        done();
+        canvas.toBlob(
+          (blob) =>
+            blob
+              ? resolve(blob)
+              : reject(new Error("screenshot: the canvas gave no picture")),
+          type,
+          quality,
+        );
+      };
+      this.onAfterUpdate.add(take);
+      this.needsUpdate = true;
+    });
+  }
+
   /** {@link Updateable.update} */
   update() {
     if (!this.enabled) return;
