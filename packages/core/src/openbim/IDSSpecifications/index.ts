@@ -229,9 +229,16 @@ export class IDSSpecifications extends Component {
         specification.description = description;
         specification.instructions = instructions;
         specification.requirementsDescription = requirementsDescription;
+        // minOccurs/maxOccurs on <applicability> express the specification's
+        // required/optional/prohibited semantics (see
+        // IDSSpecification.applicabilityCardinality).
         const { minOccurs, maxOccurs } = applicability ?? {};
-        if (typeof minOccurs === "number") specification.minOccurs = minOccurs;
-        if (typeof maxOccurs === "number") specification.maxOccurs = maxOccurs;
+        if (typeof minOccurs === "number") {
+          specification.applicabilityMinOccurs = minOccurs;
+        }
+        if (typeof maxOccurs === "number") {
+          specification.applicabilityMaxOccurs = maxOccurs;
+        }
         specification.applicability.add(...applicabilities);
         specification.requirements.add(...reqs);
         result.push(specification);

@@ -21,17 +21,29 @@ export class IDSSpecification implements IDSSpecificationData {
   instructions?: string;
   requirementsDescription?: string;
 
-  /**
-   * Minimum number of applicable elements: `1` makes the specification
-   * required, `0` optional. Read from `minOccurs` of the applicability.
-   */
-  minOccurs = 1;
+  /** {@link IDSSpecificationData.applicabilityMinOccurs} */
+  applicabilityMinOccurs = 1;
+
+  /** {@link IDSSpecificationData.applicabilityMaxOccurs} */
+  applicabilityMaxOccurs: number | "unbounded" = "unbounded";
 
   /**
-   * Maximum number of applicable elements: `0` makes the specification
-   * prohibited. Read from `maxOccurs` of the applicability.
+   * Derives the applicability's cardinality from
+   * {@link applicabilityMinOccurs}/{@link applicabilityMaxOccurs}, per the 3
+   * combinations the IDS schema allows: 1/"unbounded" (required, at least
+   * one match must exist), 0/"unbounded" (optional, matches aren't
+   * mandatory, but any that exist must satisfy the requirements), 0/0
+   * (prohibited, no match may exist at all). Any other combination isn't
+   * valid per spec, and returns `null`.
    */
-  maxOccurs: number | "unbounded" = "unbounded";
+  get applicabilityCardinality(): "required" | "optional" | "prohibited" | null {
+    const { applicabilityMinOccurs: min, applicabilityMaxOccurs: max } = this;
+    if (min === 1 && max === "unbounded") return "required";
+    if (min === 0 && max === "unbounded") return "optional";
+    if (min === 0 && max === 0) return "prohibited";
+    return null;
+  }
+
   applicability = new FRAGS.DataSet<IDSFacet>();
   requirements = new FRAGS.DataSet<IDSFacet>();
 
@@ -76,7 +88,7 @@ export class IDSSpecification implements IDSSpecificationData {
 
   /**
    * Tests the models and also applies the specification's cardinality
-   * (`minOccurs` / `maxOccurs`): a required specification fails when too few
+   * ({@link applicabilityMinOccurs} / {@link applicabilityMaxOccurs}): a required specification fails when too few
    * elements are applicable, a prohibited one fails when any is, and an
    * optional one may pass with none. Requirements of a prohibited
    * specification are not evaluated.
@@ -89,8 +101,11 @@ export class IDSSpecification implements IDSSpecificationData {
     config: { skipIfFails: boolean } = { skipIfFails: true },
   ) {
     const { result, applicable } = await this.run(modelIds, config, true);
-    const max = this.maxOccurs === "unbounded" ? Infinity : this.maxOccurs;
-    let pass = applicable >= this.minOccurs && applicable <= max;
+    const max =
+      this.applicabilityMaxOccurs === "unbounded"
+        ? Infinity
+        : this.applicabilityMaxOccurs;
+    let pass = applicable >= this.applicabilityMinOccurs && applicable <= max;
     if (max > 0) {
       for (const items of result.values()) {
         for (const item of items.values()) if (!item.pass) pass = false;
@@ -128,7 +143,7 @@ export class IDSSpecification implements IDSSpecificationData {
 
     if (
       this.requirements.size === 0 ||
-      (skipProhibitedRequirements && this.maxOccurs === 0)
+      (skipProhibitedRequirements && this.applicabilityMaxOccurs === 0)
     ) {
       return { result, applicable };
     }
@@ -170,7 +185,7 @@ export class IDSSpecification implements IDSSpecificationData {
       : "";
 
     const xml = `<specification ifcVersion="${[...this.ifcVersion].join(" ")}" ${name} ${identifier} ${description} ${instructions}>
-      <applicability minOccurs="${this.minOccurs}" maxOccurs="${this.maxOccurs}">
+      <applicability minOccurs="${this.applicabilityMinOccurs}" maxOccurs="${this.applicabilityMaxOccurs}">
         ${[...this.applicability].map((facet) => facet.serialize("applicability")).join("\n")}
       </applicability>
       <requirements>

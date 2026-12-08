@@ -33,7 +33,7 @@ const waldo = `<ids:requirements><ids:attribute>
   <ids:value><ids:simpleValue>Waldo</ids:simpleValue></ids:value>
 </ids:attribute></ids:requirements>`;
 
-describe("IDSSpecification cardinality (minOccurs / maxOccurs)", () => {
+describe("IDSSpecification cardinality (applicabilityMinOccurs / applicabilityMaxOccurs)", () => {
   let components: Components;
   let model: FRAGS.SingleThreadedFragmentsModel;
 

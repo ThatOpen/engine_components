@@ -123,4 +123,13 @@ export interface IDSSpecificationData {
   description?: string;
   instructions?: string;
   requirementsDescription?: string;
+  /**
+   * The `minOccurs` of the specification's `<applicability>` element. Together
+   * with {@link applicabilityMaxOccurs}, only 3 combinations are valid per the
+   * IDS schema: 1/"unbounded" (required, the default), 0/"unbounded"
+   * (optional), and 0/0 (prohibited).
+   */
+  applicabilityMinOccurs?: number;
+  /** The `maxOccurs` of the specification's `<applicability>` element: see {@link applicabilityMinOccurs}. */
+  applicabilityMaxOccurs?: number | "unbounded";
 }
