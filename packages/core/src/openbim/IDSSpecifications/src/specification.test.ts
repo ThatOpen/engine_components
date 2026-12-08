@@ -81,9 +81,20 @@ describe("IDSSpecification applicability", () => {
     expect(await tested(wall())).toEqual(WALLS);
   });
 
-  it("tests only the elements that match every applicability facet", async () => {
+  it("with strictApplicability, tests only the elements that match every applicability facet", async () => {
     // IDS: applicability facets are combined with AND, so "a wall that is
     // external" must not test the two walls that are not.
-    expect(await tested(wall(), isExternal())).toEqual(WITH_IS_EXTERNAL_TRUE);
+    const ids = components.get(OBC.IDSSpecifications);
+    ids.strictApplicability = true;
+    try {
+      expect(await tested(wall(), isExternal())).toEqual(WITH_IS_EXTERNAL_TRUE);
+    } finally {
+      ids.strictApplicability = false;
+    }
+  });
+
+  it("by default keeps the previous behaviour: any applicability facet selects", async () => {
+    expect(components.get(OBC.IDSSpecifications).strictApplicability).toBe(false);
+    expect(await tested(wall(), isExternal())).toEqual(WALLS);
   });
 });
