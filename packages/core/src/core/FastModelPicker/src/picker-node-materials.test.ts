@@ -4,6 +4,7 @@ import * as THREE from "three";
 // The WebGPU build, as an application under `mode: "webgpu"` resolves `three`.
 vi.mock("three", async () => import("three/webgpu"));
 import {
+  matchDrawnMaterial,
   newDepthNodeMaterial,
   newIdNodeMaterial,
   newNormalNodeMaterial,
@@ -18,5 +19,19 @@ describe("WebGPU pick materials", () => {
       material.transparent = true;
       expect(material.blending).toBe(THREE.NoBlending);
     }
+  });
+});
+
+// #879 under WebGPU: the pick saw the back faces the colour pass culls and the coplanar face polygon offset hides.
+describe("WebGPU pick material per drawn mesh", () => {
+  it("takes the drawn material's faces and polygon offset", () => {
+    const pick = newDepthNodeMaterial();
+    const drawn = new THREE.MeshBasicMaterial({ side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
+    matchDrawnMaterial(pick, drawn);
+    expect(pick.side).toBe(THREE.FrontSide);
+    expect([pick.polygonOffset, pick.polygonOffsetFactor, pick.polygonOffsetUnits]).toEqual([true, 1, 2]);
+    matchDrawnMaterial(pick, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    expect(pick.side).toBe(THREE.DoubleSide);
+    expect([pick.polygonOffset, pick.polygonOffsetFactor, pick.polygonOffsetUnits]).toEqual([false, 0, 0]);
   });
 });

@@ -8,6 +8,7 @@ import { Event } from "../../Types/src/event";
 import type { Disposable } from "../../Types/src/interfaces";
 import type { World } from "../../Types/src/world";
 import {
+  matchDrawnMaterial,
   newDepthNodeMaterial,
   newIdNodeMaterial,
   newNormalNodeMaterial,
@@ -774,11 +775,21 @@ export class FastModelPicker implements Disposable {
     const prevShadowNeedsUpdate = shadowMap?.needsUpdate;
     const byByte = new Map<number, THREE.Object3D[]>();
     let byteToModel: Map<number, string> | null = null;
+    // Each shell's own `onBeforeRender`, wrapped for the pick render (see `matchDrawnMaterial`).
+    const wrapped: [THREE.Object3D, THREE.Object3D["onBeforeRender"]][] = [];
 
     try {
       this.collectPickables(scene, fragments);
       if (this._byteToModel.size === 0) return null;
       byteToModel = new Map(this._byteToModel);
+      for (const node of this._meshBytes.keys()) {
+        const own = node.onBeforeRender;
+        wrapped.push([node, own]);
+        node.onBeforeRender = function onPickRender(r, s, c, g, drawn, group) {
+          own.call(this, r, s, c, g, drawn, group);
+          if (s.overrideMaterial) matchDrawnMaterial(s.overrideMaterial, drawn);
+        };
+      }
       for (const [node, byte] of this._meshBytes) {
         let nodes = byByte.get(byte);
         if (!nodes) {
@@ -828,6 +839,7 @@ export class FastModelPicker implements Disposable {
       for (const nodes of byByte.values()) {
         for (const node of nodes) node.visible = true;
       }
+      for (const [node, own] of wrapped) node.onBeforeRender = own;
       this.restorePickables();
       if (shadowMap) {
         shadowMap.autoUpdate = prevShadowAutoUpdate;
