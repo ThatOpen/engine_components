@@ -47,6 +47,10 @@ function tsl() {
 function newBase(): any {
   const material = new threeWebGPU.NodeMaterial();
   material.side = THREE.DoubleSide;
+  // Never blended: as a scene override, three copies each mesh's `transparent` onto it, and a pick output blended
+  // over the cleared target loses its alpha channel. The depth output's alpha is the depth itself, tiny with a
+  // reversed depth buffer, so every depth pick read back 0 and castRay returned null almost everywhere.
+  material.blending = THREE.NoBlending;
   return material;
 }
 
