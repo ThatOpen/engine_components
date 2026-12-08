@@ -75,7 +75,7 @@ export class Viewpoint {
     camera_up_vector: { x: 0, y: 1, z: 0 },
   };
 
-  customData: Record<string, any> = {}
+  customData: Record<string, any> = {};
 
   /**
    * A list of components GUIDs to hide when defaultVisibility = true or to show when defaultVisibility = false
@@ -393,7 +393,11 @@ export class Viewpoint {
    *
    * @throws An error if the world's camera does not have camera controls.
    *
-   * @returns A Promise that resolves when the camera has been set.
+   * @returns A Promise that resolves when the camera has been set: `true` when
+   * the viewpoint was applied, `false` when there was nothing to apply it to
+   * (the viewpoint has no world; set `world` on it, or `Viewpoints.world`
+   * before creating or loading viewpoints, e.g. with `BCFTopics.load`) or no
+   * camera data in it.
    */
   async go(_config?: {
     transition?: boolean;
@@ -401,7 +405,8 @@ export class Viewpoint {
     clippingsVisibility?: boolean;
     applyVisibility?: boolean;
   }) {
-    if (!this.world) return;
+    // As the beta: `go()` says whether it went, so no world is `false`, not a throw.
+    if (!this.world) return false;
 
     const { camera } = this.world;
     if (!(camera instanceof OrthoPerspectiveCamera)) {
@@ -441,7 +446,7 @@ export class Viewpoint {
       basePosition.equals(new THREE.Vector3()) &&
       baseTarget.equals(new THREE.Vector3())
     ) {
-      return;
+      return false;
     }
 
     const position = this.position;
@@ -483,6 +488,7 @@ export class Viewpoint {
     }
 
     await Promise.all(promises);
+    return true;
   }
 
   /**

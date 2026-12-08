@@ -16,7 +16,7 @@ const ids = (occurs: string) => `<?xml version="1.0" encoding="UTF-8"?>
   </ids:specifications>
 </ids:ids>`;
 
-describe("IDSSpecification minOccurs / maxOccurs", () => {
+describe("IDSSpecification applicabilityMinOccurs / applicabilityMaxOccurs (the beta's names)", () => {
   const roundTrip = (occurs: string) => {
     const manager = new OBC.Components().get(OBC.IDSSpecifications);
     const [spec] = manager.load(ids(occurs));
@@ -27,24 +27,42 @@ describe("IDSSpecification minOccurs / maxOccurs", () => {
 
   it("required (1, unbounded) is the default", () => {
     const { spec } = roundTrip("");
-    expect([spec.minOccurs, spec.maxOccurs]).toEqual([1, "unbounded"]);
+    expect([spec.applicabilityMinOccurs, spec.applicabilityMaxOccurs]).toEqual([1, "unbounded"]);
+    expect(spec.applicabilityCardinality).toBe("required");
   });
 
   it("optional (0, unbounded) survives load and export", () => {
     const { spec, xml, again } = roundTrip(
       'minOccurs="0" maxOccurs="unbounded"',
     );
-    expect([spec.minOccurs, spec.maxOccurs]).toEqual([0, "unbounded"]);
+    expect([spec.applicabilityMinOccurs, spec.applicabilityMaxOccurs]).toEqual([0, "unbounded"]);
     expect(xml).toContain(
       '<applicability minOccurs="0" maxOccurs="unbounded">',
     );
-    expect([again.minOccurs, again.maxOccurs]).toEqual([0, "unbounded"]);
+    expect([again.applicabilityMinOccurs, again.applicabilityMaxOccurs]).toEqual([0, "unbounded"]);
+    expect(again.applicabilityCardinality).toBe("optional");
   });
 
   it("prohibited (0, 0) survives load and export", () => {
     const { spec, xml, again } = roundTrip('minOccurs="0" maxOccurs="0"');
-    expect([spec.minOccurs, spec.maxOccurs]).toEqual([0, 0]);
+    expect([spec.applicabilityMinOccurs, spec.applicabilityMaxOccurs]).toEqual([0, 0]);
     expect(xml).toContain('<applicability minOccurs="0" maxOccurs="0">');
-    expect([again.minOccurs, again.maxOccurs]).toEqual([0, 0]);
+    expect([again.applicabilityMinOccurs, again.applicabilityMaxOccurs]).toEqual([0, 0]);
+    expect(again.applicabilityCardinality).toBe("prohibited");
+  });
+
+  it("has no cardinality for a combination the IDS schema does not allow", () => {
+    const manager = new OBC.Components().get(OBC.IDSSpecifications);
+    const spec = manager.create("spec", ["IFC4"]);
+    spec.applicabilityMinOccurs = 2;
+    spec.applicabilityMaxOccurs = 5;
+    expect(spec.applicabilityCardinality).toBeNull();
+  });
+
+  it("is set through set() like the other specification data", () => {
+    const manager = new OBC.Components().get(OBC.IDSSpecifications);
+    const spec = manager.create("spec", ["IFC4"]);
+    spec.set({ applicabilityMinOccurs: 0, applicabilityMaxOccurs: 0 });
+    expect(spec.applicabilityCardinality).toBe("prohibited");
   });
 });
