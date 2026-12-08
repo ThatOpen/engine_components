@@ -34,8 +34,10 @@ export class IDSSpecifications extends Component {
     ignoreAttributes: false,
     ignoreDeclaration: true,
     ignorePiTags: true,
-    numberParseOptions: { leadingZeros: true, hex: true },
-    parseAttributeValue: true,
+    // IDS values are text: keep them as strings ("01" must stay "01") and
+    // let the facets compare them with the type of the model value.
+    parseAttributeValue: false,
+    parseTagValue: false,
     preserveOrder: false,
     // Decode &amp; &lt; &gt; &quot; &apos; so values compare equal to the
     // model's text. fast-xml-parser applies its expansion limits by default.
@@ -219,8 +221,15 @@ export class IDSSpecifications extends Component {
         specification.instructions = instructions;
         specification.requirementsDescription = requirementsDescription;
         const { minOccurs, maxOccurs } = applicability ?? {};
-        if (typeof minOccurs === "number") specification.minOccurs = minOccurs;
-        if (typeof maxOccurs === "number") specification.maxOccurs = maxOccurs;
+        // Attribute values are kept as text ("0", "1", "unbounded").
+        const occurs = (value: unknown) =>
+          typeof value === "string" && /^\d+$/.test(value.trim())
+            ? Number(value)
+            : undefined;
+        const min = occurs(minOccurs);
+        const max = occurs(maxOccurs);
+        if (min !== undefined) specification.minOccurs = min;
+        if (max !== undefined) specification.maxOccurs = max;
         specification.applicability.add(...applicabilities);
         specification.requirements.add(...reqs);
         result.push(specification);
