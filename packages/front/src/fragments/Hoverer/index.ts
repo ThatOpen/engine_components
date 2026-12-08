@@ -57,6 +57,21 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
 
   /** Whether {@link onHoverStarted} fired and its end has not yet. */
   private _hoverShown = false;
+
+  /** The item behind {@link current}; a copy, so callers cannot change `_current`. */
+  private _shown: { modelId: string; localId: number } | null = null;
+
+  /**
+   * The item whose hover is shown, or `null` when nothing is shown. It is
+   * set right before {@link onHoverStarted} fires and stays set until the
+   * {@link onHoverEnded} listeners have run, so inside both events it is
+   * the item the event is about. While a hover fades out it is still the
+   * fading item.
+   */
+  get current(): Readonly<{ modelId: string; localId: number }> | null {
+    return this._shown;
+  }
+
   readonly onDisposed = new OBC.Event();
 
   /**
@@ -290,6 +305,7 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
     this.detachAll();
     this._chunksCache.clear();
     this._fadeAnimation = null;
+    this._shown = null;
     this.onHoverStarted.reset();
     this.onHoverEnded.reset();
     this.onDisposed.trigger();
@@ -665,6 +681,9 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
 
   private startHover() {
     this._hoverShown = true;
+    this._shown = this._current
+      ? { modelId: this._current.modelId, localId: this._current.localId }
+      : null;
     this.onHoverStarted.trigger(this);
   }
 
@@ -672,5 +691,6 @@ export class Hoverer extends OBC.Component implements OBC.Disposable {
     if (!this._hoverShown) return;
     this._hoverShown = false;
     this.onHoverEnded.trigger(this);
+    this._shown = null;
   }
 }

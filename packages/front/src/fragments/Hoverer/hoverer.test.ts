@@ -56,3 +56,66 @@ describe("Hoverer.onHoverEnded (#875)", () => {
     expect(ended).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Hoverer.current (#884)", () => {
+  it("is null before any hover", () => {
+    const { hoverer } = setup();
+    expect(hoverer.current).toBeNull();
+  });
+
+  it("is the hovered item inside onHoverStarted", () => {
+    const { hoverer, show } = setup();
+    let seen: unknown = "unset";
+    hoverer.onHoverStarted.add((h: Hoverer) => {
+      seen = h.current;
+    });
+    show();
+    expect(seen).toEqual({ modelId: "m", localId: 1 });
+    expect(hoverer.current).toEqual({ modelId: "m", localId: 1 });
+  });
+
+  it("is the item that ended inside onHoverEnded, then null (fade-out)", () => {
+    const { hoverer, show } = setup();
+    hoverer.fade = true;
+    hoverer.material.transparent = true;
+    let seen: unknown = "unset";
+    hoverer.onHoverEnded.add((h: Hoverer) => {
+      seen = h.current;
+    });
+    show();
+    hoverer.beginUnhover();
+    // Still shown while fading out.
+    expect(hoverer.current).toEqual({ modelId: "m", localId: 1 });
+    hoverer._fadeAnimation.startTime = 0;
+    hoverer.animate();
+    expect(seen).toEqual({ modelId: "m", localId: 1 });
+    expect(hoverer.current).toBeNull();
+  });
+
+  it("is the item that ended inside onHoverEnded, then null (no fade)", () => {
+    const { hoverer, show } = setup();
+    hoverer.fade = false;
+    let seen: unknown = "unset";
+    hoverer.onHoverEnded.add((h: Hoverer) => {
+      seen = h.current;
+    });
+    show();
+    hoverer.beginUnhover();
+    expect(seen).toEqual({ modelId: "m", localId: 1 });
+    expect(hoverer.current).toBeNull();
+  });
+
+  it("is null after clear", () => {
+    const { hoverer, show } = setup();
+    show();
+    hoverer.clear();
+    expect(hoverer.current).toBeNull();
+  });
+
+  it("cannot be used to change the internal state", () => {
+    const { hoverer, show } = setup();
+    show();
+    hoverer.current.localId = 99;
+    expect(hoverer._current).toEqual({ modelId: "m", localId: 1 });
+  });
+});
