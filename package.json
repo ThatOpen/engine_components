@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "vite --host",
+    "dev-webgpu": "vite --host --mode webgpu",
     "build-core": "yarn workspace @thatopen/components build",
     "build-front": "yarn workspace @thatopen/components-front build",
     "build-libraries": "yarn build-core && yarn build-front",

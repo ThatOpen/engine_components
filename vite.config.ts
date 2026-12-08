@@ -58,12 +58,55 @@ const createIndex = () => ({
   },
 });
 
-export default defineConfig({
-  plugins: [createIndex()],
-  resolve: {
-    // Workspaces install their own copy of three; without dedupe the dev
-    // server serves two or three instances and three.js prints the
-    // "Multiple instances of Three.js being imported" warning.
-    dedupe: ["three"],
+// WebGPU mode for the examples: `yarn dev-webgpu` (vite --mode webgpu).
+// The examples are written once; in this mode the dev server
+// 1. resolves `three` to its WebGPU build, and the WebGL-only line and
+//    postprocessing addons to the shims in packages/front/webgpu, and
+// 2. passes `mode: "webgpu"` to every renderer an example creates.
+// Without `--mode webgpu` nothing here applies.
+const rendererCall =
+  /new (OBC\.SimpleRenderer|OBF\.PostproductionRenderer|OBF\.RendererWith2D)\(\s*components,\s*container\s*(\)|,\s*\{)/g;
+
+const webgpuExamples = () => ({
+  name: "examples-webgpu-mode",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    const file = id.split("?")[0].replace(/\\/g, "/");
+    if (!/\/packages\/[^/]+\/src\/.*\/example\.ts$/.test(file)) return null;
+    const out = code.replace(rendererCall, (_, renderer, end) =>
+      end === ")"
+        ? `new ${renderer}(components, container, { mode: "webgpu" })`
+        : `new ${renderer}(components, container, { mode: "webgpu", `,
+    );
+    return out === code ? null : { code: out, map: null };
   },
+});
+
+const webgpuAlias = () => {
+  const shims = path.resolve(__dirname, "packages/front/webgpu");
+  return [
+    { find: /^three$/, replacement: "three/webgpu" },
+    {
+      find: /^three\/(examples\/jsm|addons)\/lines\/(Line2|LineSegments2|LineMaterial|Wireframe)(\.js)?$/,
+      replacement: `${shims}/lines.mjs`,
+    },
+    {
+      find: /^three\/(examples\/jsm|addons)\/postprocessing\/.*$/,
+      replacement: `${shims}/webgl-addons-stub.mjs`,
+    },
+  ];
+};
+
+export default defineConfig(({ mode }) => {
+  const webgpu = mode === "webgpu";
+  return {
+    plugins: webgpu ? [createIndex(), webgpuExamples()] : [createIndex()],
+    resolve: {
+      // Workspaces install their own copy of three; without dedupe the dev
+      // server serves two or three instances and three.js prints the
+      // "Multiple instances of Three.js being imported" warning.
+      dedupe: ["three"],
+      ...(webgpu ? { alias: webgpuAlias() } : {}),
+    },
+  };
 });
