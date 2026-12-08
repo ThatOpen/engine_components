@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { syncLocalClippingPlanes } from "./local-clipping";
 import {
   Pass,
   FullScreenQuad,
@@ -328,6 +329,11 @@ export class EdgeDetectionPass extends Pass {
     }
 
     this._fsQuad.render(renderer);
+  }
+
+  /** The renderer's local section planes onto the material this pass draws with (#838). */
+  syncClippingPlanes(local: THREE.Plane[] | null) {
+    syncLocalClippingPlanes(this._overrideMaterial, local);
   }
 
   dispose() {

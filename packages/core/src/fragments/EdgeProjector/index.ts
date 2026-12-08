@@ -81,6 +81,21 @@ export class EdgeProjector extends Component implements Disposable {
    */
   farPlane = Infinity;
 
+  /**
+   * Opt-in: give the meshes the visibility culler dropped a second, exact
+   * chance when they are thinner than two culler pixels across the view
+   * (thin layers seen edge-on: coats, boards, panels). A few rays go from
+   * points on their faces towards the viewer; if any ray gets out without
+   * hitting another mesh, the mesh is projected after all. Wider meshes
+   * keep the culler's verdict. Default is `false`, which projects exactly
+   * as before; turning it on costs some time on projections with many thin
+   * culled meshes (tens of milliseconds on a large section).
+   */
+  exactThinMeshCheck = false;
+
+  /** Most rays cast per thin mesh by {@link EdgeProjector.exactThinMeshCheck}. */
+  exactThinMeshSamples = 32;
+
   constructor(components: Components) {
     super(components);
     this.components.add(EdgeProjector.uuid, this);
@@ -218,9 +233,18 @@ export class EdgeProjector extends Component implements Disposable {
     // Use VisibilityCuller to pre-filter meshes (provides occlusion)
     const renderer = world.renderer as any;
     const threeRenderer = renderer.three as THREE.WebGLRenderer;
-    const visibilityCuller = new EdgeProjectorVisibilityCuller(threeRenderer, {
+    const rawCuller = new EdgeProjectorVisibilityCuller(threeRenderer, {
       pixelsPerMeter: this.cullerPixelsPerMeter,
     });
+    // Without the opt-in the generator gets the culler itself, as before.
+    const visibilityCuller = this.exactThinMeshCheck
+      ? {
+          cull: async (objects: THREE.Object3D, options?: unknown) => {
+            const kept: THREE.Mesh[] = await rawCuller.cull(objects, options);
+            return [...kept, ...this.findVisibleThinMeshes(group, kept)];
+          },
+        }
+      : rawCuller;
 
     // Use groupFn to tag edges by source item
     let collector;
@@ -266,6 +290,85 @@ export class EdgeProjector extends Component implements Disposable {
     }
 
     return { visible, hidden, groups };
+  }
+
+  /**
+   * Of the meshes in `group` that the culler did not keep, returns those
+   * thinner than two culler pixels across the view that a ray from their
+   * faces towards the viewer can leave unblocked. Runs after the rotation,
+   * so the viewer looks down -Y and "towards the viewer" is +Y.
+   */
+  private findVisibleThinMeshes(group: THREE.Group, kept: THREE.Mesh[]) {
+    const keptSet = new Set(kept);
+    const limit = 2 * this.cullerPixelsPerMeter;
+    const meshes: { mesh: THREE.Mesh; box: THREE.Box3 }[] = [];
+    for (const child of group.children) {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) continue;
+      meshes.push({ mesh, box: new THREE.Box3().setFromObject(mesh) });
+    }
+
+    const found: THREE.Mesh[] = [];
+    const size = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const ray = new THREE.Ray();
+    const localRay = new THREE.Ray();
+    const inverse = new THREE.Matrix4();
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+
+    for (const { mesh, box } of meshes) {
+      if (keptSet.has(mesh)) continue;
+      box.getSize(size);
+      if (Math.min(size.x, size.z) >= limit) continue;
+
+      // Possible occluders: meshes over this one's footprint that reach
+      // above its bottom. One pass over the boxes, no ray yet.
+      const occluders: THREE.Mesh[] = [];
+      for (const other of meshes) {
+        if (other.mesh === mesh) continue;
+        const o = other.box;
+        if (o.max.y <= box.min.y) continue;
+        if (o.max.x < box.min.x || o.min.x > box.max.x) continue;
+        if (o.max.z < box.min.z || o.min.z > box.max.z) continue;
+        occluders.push(other.mesh);
+      }
+      if (occluders.length === 0) {
+        found.push(mesh);
+        continue;
+      }
+
+      const geometry = mesh.geometry;
+      const position = geometry.attributes.position;
+      const index = geometry.index;
+      const triangles = (index ? index.count : position.count) / 3;
+      const step = Math.max(1, Math.floor(triangles / this.exactThinMeshSamples));
+      let visible = false;
+      for (let t = 0; t < triangles && !visible; t += step) {
+        const i = t * 3;
+        a.fromBufferAttribute(position, index ? index.getX(i) : i);
+        b.fromBufferAttribute(position, index ? index.getX(i + 1) : i + 1);
+        c.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2);
+        ray.origin.copy(a).add(b).add(c).divideScalar(3);
+        ray.origin.applyMatrix4(mesh.matrixWorld);
+        ray.direction.copy(up);
+        let blocked = false;
+        for (const occluder of occluders) {
+          const bvh = occluder.geometry.boundsTree as MeshBVH | undefined;
+          if (!bvh) continue;
+          inverse.copy(occluder.matrixWorld).invert();
+          localRay.copy(ray).applyMatrix4(inverse);
+          if (bvh.raycastFirst(localRay, THREE.DoubleSide)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) visible = true;
+      }
+      if (visible) found.push(mesh);
+    }
+    return found;
   }
 
   dispose() {

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 
 /**
  * The picker's encoder materials for a WebGPU renderer: TSL twins of the
@@ -33,8 +34,8 @@ import * as THREE from "three";
  */
 
 function tsl() {
-  const T = (THREE as any).TSL;
-  if (!T || typeof (THREE as any).NodeMaterial !== "function") {
+  const T = threeWebGPUExport("TSL");
+  if (!T || typeof threeWebGPUExport("NodeMaterial") !== "function") {
     throw new Error(
       "picker-node-materials: WebGPU only. The application must resolve " +
         '`three` to `three/webgpu` (see SimpleRenderer\'s `mode: "webgpu"`).',
@@ -44,8 +45,13 @@ function tsl() {
 }
 
 function newBase(): any {
-  const material = new (THREE as any).NodeMaterial();
+  const NodeMaterial = threeWebGPUExport("NodeMaterial");
+  const material = new NodeMaterial();
   material.side = THREE.DoubleSide;
+  // Never blended, whatever `transparent` says: a pick output blended over the cleared target loses its alpha
+  // channel. The depth output's alpha is the depth itself, tiny with a
+  // reversed depth buffer, so every depth pick read back 0 and castRay returned null almost everywhere.
+  material.blending = THREE.NoBlending;
   return material;
 }
 

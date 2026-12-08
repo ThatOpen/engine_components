@@ -26,8 +26,8 @@ export class OrbitMode implements NavigationMode {
 
   private activateOrbitControls(options?: NavigationModeOptions) {
     const controls = this.camera.controls;
-    controls.minDistance = 1;
-    controls.maxDistance = 300;
+    controls.minDistance = this.camera.orbitMinDistance;
+    controls.maxDistance = this.camera.orbitMaxDistance;
     const position = new THREE.Vector3();
     controls.getPosition(position);
     const distance = position.length();

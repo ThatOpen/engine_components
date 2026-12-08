@@ -24,7 +24,33 @@ export class ClipEdges implements OBC.Disposable {
    */
   private _clipperUnlisten: (() => void)[] = [];
 
+  /** Detaches the FragmentsManager model-removal listener, once attached. */
+  private _modelsUnlisten: (() => void) | null = null;
+
+  /**
+   * Drops the section meshes of a model removed from the FragmentsManager,
+   * so they leave the scene and release their geometry and material
+   * clones (#877).
+   */
+  private _onModelDeleted = (modelId: string) => {
+    const modelStyles = this._modelStyleGeometries.get(modelId);
+    if (!modelStyles) return;
+    const disposer = this._components.get(OBC.Disposer);
+    for (const [, { edges, fills }] of modelStyles) {
+      if (edges) disposer.destroy(edges, true, true);
+      if (fills) disposer.destroy(fills, true, true);
+    }
+    this._modelStyleGeometries.delete(modelId);
+  };
+
   readonly onDisposed = new OBC.Event<undefined>();
+
+  /**
+   * Set by `dispose()`. Section computations still in flight check it after
+   * each `await` and drop their result, so they never build meshes in the
+   * disposed group (#876).
+   */
+  private _disposed = false;
 
   /**
    * The ThreeJS group that holds all the edges and fills together
@@ -224,13 +250,17 @@ export class ClipEdges implements OBC.Disposable {
 
     const { linesMaterial, fillsMaterial } = style;
 
-    let modelStyles = this._modelStyleGeometries.get(modelId);
-    if (!modelStyles) {
-      modelStyles = new DataMap();
-      this._modelStyleGeometries.set(modelId, modelStyles);
+    // Attached on the first section: by then the FragmentsManager is
+    // initialized, since it gave us a model.
+    if (!this._modelsUnlisten && !this._disposed) {
+      fragments.list.onItemDeleted.add(this._onModelDeleted);
+      this._modelsUnlisten = () =>
+        fragments.list.onItemDeleted.remove(this._onModelDeleted);
     }
 
-    let styleGeometries = modelStyles.get(styleName);
+    let styleGeometries = this._modelStyleGeometries
+      .get(modelId)
+      ?.get(styleName);
     if (!styleGeometries) {
       // Each ClipEdges renders with its own *clones* of the style's
       // materials, never with the shared originals:
@@ -249,6 +279,8 @@ export class ClipEdges implements OBC.Disposable {
       // (see `ClipStyler.updateStyle`).
       const myLinesMaterial = linesMaterial ? linesMaterial.clone() : undefined;
       const myFillsMaterial = fillsMaterial ? fillsMaterial.clone() : undefined;
+
+      const disposer = this._components.get(OBC.Disposer);
 
       let edges: LineSegments2 | undefined;
       if (myLinesMaterial) {
@@ -276,6 +308,23 @@ export class ClipEdges implements OBC.Disposable {
         this.three.add(fills);
       }
 
+      // While awaiting the coordination matrix this instance may have been
+      // disposed (#876), the model removed (#877), or another call for the
+      // same model and style may have stored its meshes first. These new
+      // meshes are in no map yet, so release them here.
+      const removed = fragments.list.get(modelId) !== model;
+      let modelStyles = this._modelStyleGeometries.get(modelId);
+      const stored = modelStyles?.get(styleName);
+      if (this._disposed || removed || stored) {
+        if (edges) disposer.destroy(edges, true, true);
+        if (fills) disposer.destroy(fills, true, true);
+        return this._disposed || removed ? null : stored!;
+      }
+
+      if (!modelStyles) {
+        modelStyles = new DataMap();
+        this._modelStyleGeometries.set(modelId, modelStyles);
+      }
       styleGeometries = { edges, fills };
       modelStyles.set(styleName, styleGeometries);
     }
@@ -292,7 +341,6 @@ export class ClipEdges implements OBC.Disposable {
     const model = fragments.list.get(modelId);
     if (!model) return;
 
-    const disposer = this._components.get(OBC.Disposer);
     const clipper = this._components.get(OBC.Clipper);
     const localMode = clipper.localClippingPlanes;
 
@@ -319,10 +367,14 @@ export class ClipEdges implements OBC.Disposable {
       plane.constant -= 0.01;
     }
 
+    if (this._disposed) return;
     const section = await model.getSection(plane, localIds);
+    // Dropped if the model was removed meanwhile (#877).
+    if (this._disposed || fragments.list.get(modelId) !== model) return;
     const { buffer, index, fillsIndices } = section;
 
     const meshes = await this.getStyleMeshes(modelId, styleName);
+    if (!meshes || this._disposed) return;
     const { edges, fills } = meshes;
 
     // Build the section's clipping list: every active clipper plane
@@ -332,23 +384,60 @@ export class ClipEdges implements OBC.Disposable {
     // (section box, multiple clippers) working.
     if (localMode) this.refreshClippingPlanes();
 
-    const posAttr = new THREE.BufferAttribute(buffer, 3, false);
+    // Only the vertices the cut filled (`index`, two per segment; the fills
+    // index only those) out of the section's fixed scratch buffer.
+    const used = Math.min(buffer.length, index * 3);
+
+    // Each cut gets NEW geometries and the old ones are disposed (#874).
+    // Writing new attributes into the kept geometry (`setPositions`) left the
+    // old attributes' GPU buffers alive: three frees them only when their
+    // geometry is disposed. Measured on WebGPU, about 1,000 lost 64 KB buffers
+    // after a few hundred cuts.
 
     // Update edges
     if (edges) {
-      posAttr.setUsage(THREE.DynamicDrawUsage);
-      const tempGeo = new THREE.BufferGeometry();
-      tempGeo.setAttribute("position", posAttr);
-      tempGeo.setDrawRange(0, index);
-      const temp = new THREE.LineSegments(tempGeo);
-      edges.geometry.fromLineSegments(temp);
-      disposer.destroy(temp);
+      if (used > 0) {
+        const fresh = new LineSegmentsGeometry();
+        // Set by hand rather than with `setPositions`, which also walks every
+        // segment twice for bounds nobody reads (the lines are never culled,
+        // `frustumCulled = false`; a ray computes them lazily).
+        const instances = new THREE.InstancedInterleavedBuffer(
+          buffer.slice(0, used),
+          6,
+          1,
+        );
+        fresh.setAttribute(
+          "instanceStart",
+          new THREE.InterleavedBufferAttribute(instances, 3, 0),
+        );
+        fresh.setAttribute(
+          "instanceEnd",
+          new THREE.InterleavedBufferAttribute(instances, 3, 3),
+        );
+        // A finite count, the segments the cut made. Not Infinity: WebGL
+        // clamps it, but WebGPU passes it to drawIndexed as is.
+        fresh.instanceCount = used / 6;
+        const old = edges.geometry;
+        edges.geometry = fresh;
+        old.dispose();
+      } else {
+        // An empty cut keeps the old geometry and draws none of it (a buffer
+        // of 0 bytes cannot be made on WebGPU).
+        edges.geometry.instanceCount = 0;
+      }
     }
-    
+
     // Update fills
     if (fills) {
-      fills.geometry.attributes.position = posAttr;
-      fills.geometry.setIndex(fillsIndices);
+      const fresh = new THREE.BufferGeometry();
+      // Never a buffer of 0 bytes, which WebGPU refuses: an empty cut keeps
+      // one vertex and draws nothing.
+      const positions = used >= 3 ? buffer.slice(0, used) : new Float32Array(3);
+      fresh.setAttribute("position", new THREE.BufferAttribute(positions, 3, false));
+      fresh.setIndex(fillsIndices);
+      const old = fills.geometry;
+      fills.geometry = fresh;
+      old.dispose();
       // WebGPU cannot make a buffer of 0 bytes: an empty fill index threw in
       // `setIndexBuffer` and dropped the whole frame. Not drawn until a cut
       // gives it triangles.
@@ -369,20 +458,25 @@ export class ClipEdges implements OBC.Disposable {
     const classifier = this._components.get(OBC.Classifier);
     let modelIdMap = null;
     if (data) modelIdMap = await classifier.find(data);
+    if (this._disposed) return;
 
     const fragments = this._components.get(OBC.FragmentsManager);
 
+    // The models still run in parallel; awaiting them all lets `update()`
+    // resolve once the sections are really there (#873).
+    const updates: Promise<void>[] = [];
     if (modelIdMap) {
       for (const [modelId, localIds] of Object.entries(modelIdMap)) {
         const model = fragments.list.get(modelId);
         if (!model) continue;
-        this.updateMeshes(modelId, styleName, [...localIds]);
+        updates.push(this.updateMeshes(modelId, styleName, [...localIds]));
       }
     } else {
       for (const [modelId] of fragments.list) {
-        this.updateMeshes(modelId, styleName);
+        updates.push(this.updateMeshes(modelId, styleName));
       }
     }
+    await Promise.all(updates);
   }
 
   /**
@@ -393,14 +487,18 @@ export class ClipEdges implements OBC.Disposable {
    * @returns A promise that resolves when the update process is complete.
    */
   async update(groups?: string[]) {
+    const updates: Promise<void>[] = [];
     for (const [group, { data, style: styleName }] of this.items) {
       if (groups && !groups.includes(group)) continue;
-      this.create(styleName, data);
+      updates.push(this.create(styleName, data));
     }
+    await Promise.all(updates);
   }
 
   /** {@link OBC.Disposable.dispose} */
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
     const disposer = this._components.get(OBC.Disposer);
     // Disposing materials here is safe because the section meshes only
     // ever mount per-instance clones of the style materials (see
@@ -409,7 +507,12 @@ export class ClipEdges implements OBC.Disposable {
     this._modelStyleGeometries.clear();
     for (const off of this._clipperUnlisten) off();
     this._clipperUnlisten.length = 0;
+    this._modelsUnlisten?.();
+    this._modelsUnlisten = null;
     // Unsubscribe from the renderer's clipping-planes event.
     this.world = null;
+    this.items.clear();
+    this.onDisposed.trigger();
+    this.onDisposed.reset();
   }
 }

@@ -80,12 +80,18 @@ export class Mouse implements Disposable {
   }
 
   private setupEvents(active: boolean) {
+    // `pointerdown` in the capture phase, so the position is already the
+    // pressed one when other `pointerdown` listeners on the canvas run. On
+    // touch a tap sends no `pointermove` first, and `touchstart` comes after
+    // `pointerdown`, so without it they read the previous tap (#882).
     if (active) {
       this.dom.addEventListener("pointermove", this.updateMouseInfo);
       this.dom.addEventListener("touchstart", this.updateMouseInfo);
+      this.dom.addEventListener("pointerdown", this.updateMouseInfo, true);
     } else {
       this.dom.removeEventListener("pointermove", this.updateMouseInfo);
       this.dom.removeEventListener("touchstart", this.updateMouseInfo);
+      this.dom.removeEventListener("pointerdown", this.updateMouseInfo, true);
     }
   }
 }

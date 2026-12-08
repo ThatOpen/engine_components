@@ -307,6 +307,7 @@ export class DimensionLine {
     // `_root` recursively would otherwise dispose that shared material.
     this.lineElement.removeFromParent();
     disposer.destroy(this.lineElement, false);
+    this.releaseOwnMaterial();
     disposer.destroy(this._root);
     this._endpoints.clear();
     this.label.dispose();
@@ -475,6 +476,14 @@ export class DimensionLine {
 
   private _material;
 
+  /**
+   * A colour of its own, set through {@link color} and different from the
+   * shared material's. While set, the line draws with {@link _ownMaterial},
+   * a clone of the shared material that this line owns and disposes.
+   */
+  private _ownColor: THREE.Color | null = null;
+  private _ownMaterial: THREE.LineBasicMaterial | LineMaterial | null = null;
+
   // The materials are owned and shared by the `Measurement` component (a
   // single basic + single fat material reused across every line), so this
   // never disposes them. Switching between basic and fat needs a different
@@ -484,8 +493,10 @@ export class DimensionLine {
     const wasFat = this._material instanceof LineMaterial;
     const isFat = value instanceof LineMaterial;
     this._material = value;
+    this.releaseOwnMaterial();
+    if (this._ownColor) this._ownMaterial = this.cloneOwnMaterial();
     if (wasFat === isFat) {
-      this.lineElement.material = value;
+      this.lineElement.material = this.drawnMaterial;
       return;
     }
     const disposer = this._components.get(OBC.Disposer);
@@ -497,6 +508,42 @@ export class DimensionLine {
   get material() {
     return this._material;
   }
+
+  /** The material the line is drawn with: its own colour, or the shared one. */
+  private get drawnMaterial() {
+    return this._ownMaterial ?? this._material;
+  }
+
+  private cloneOwnMaterial() {
+    const shared = this._material;
+    const own = shared.clone() as THREE.LineBasicMaterial | LineMaterial;
+    own.color.set(this._ownColor!);
+    return own;
+  }
+
+  private releaseOwnMaterial() {
+    if (!this._ownMaterial) return;
+    this._ownMaterial.dispose();
+    this._ownMaterial = null;
+  }
+
+  /**
+   * Keeps an own material in step with the shared one it was cloned from:
+   * the Measurement changes the shared material's width and resolution
+   * (fat lines) and opacity after the clone was made.
+   */
+  private syncOwnMaterial = () => {
+    const own = this._ownMaterial;
+    if (!own) return;
+    const shared = this._material;
+    own.opacity = shared.opacity;
+    own.transparent = shared.transparent;
+    own.clippingPlanes = shared.clippingPlanes;
+    if (own instanceof LineMaterial && shared instanceof LineMaterial) {
+      own.linewidth = shared.linewidth;
+      own.resolution.copy(shared.resolution);
+    }
+  };
 
   private _componentsMaterial: THREE.LineBasicMaterial =
     new THREE.LineDashedMaterial({
@@ -521,13 +568,16 @@ export class DimensionLine {
     if (this._material instanceof LineMaterial) {
       const geometry = new LineGeometry();
       geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
-      const line = new Line2(geometry, this._material);
+      const line = new Line2(geometry, this.drawnMaterial as LineMaterial);
       line.computeLineDistances();
+      line.onBeforeRender = this.syncOwnMaterial;
       return line;
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setFromPoints([start, end]);
-    return new THREE.Line(geometry, this._material);
+    const line = new THREE.Line(geometry, this.drawnMaterial);
+    line.onBeforeRender = this.syncOwnMaterial;
+    return line;
   }
 
   private newText() {
@@ -561,12 +611,29 @@ export class DimensionLine {
     return `${formattedValue} ${this._units}`;
   }
 
+  /**
+   * Colours this dimension only: its line, label and endpoints. The shared
+   * material of the other lines is left as it is; a colour other than the
+   * shared one draws this line with a material of its own.
+   */
   set color(color: THREE.Color) {
     const hexColor = `#${color.getHexString()}`;
     this.label.three.element.style.backgroundColor = hexColor;
     for (const endpoint of this._endpoints) {
       endpoint.three.element.style.borderColor = hexColor;
     }
-    this._material.color.set(color);
+    if (color.equals(this._material.color)) {
+      // Same as the shared material (e.g. `Measurement.color`, which sets
+      // the shared material first): no material of its own needed.
+      this._ownColor = null;
+      this.releaseOwnMaterial();
+    } else if (this._ownMaterial) {
+      this._ownColor!.copy(color);
+      this._ownMaterial.color.set(color);
+    } else {
+      this._ownColor = color.clone();
+      this._ownMaterial = this.cloneOwnMaterial();
+    }
+    this.lineElement.material = this.drawnMaterial;
   }
 }

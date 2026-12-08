@@ -7,6 +7,7 @@ import {
   Event,
 } from "../../Types";
 import { Components } from "../../Components";
+import { FragmentsManager } from "../../../fragments/FragmentsManager";
 import { createThatOpenLogo } from "./logo";
 import { untoneMap } from "./untone-map";
 import {
@@ -55,6 +56,19 @@ export class SimpleRenderer extends BaseRenderer {
    * Whether the renderer needs to be updated. If true, the renderer will be updated on the next frame.
    */
   needsUpdate = false;
+
+  /**
+   * Opt-in: refresh the fragments (culling and level of detail) when the
+   * canvas is resized, so a canvas that grows shows the items it now
+   * covers. One update right away, then at most one every 100 ms while the
+   * resize goes on, and a last one when it stops. Default is `false`: apps
+   * that already update fragments on resize pay nothing extra.
+   */
+  updateFragmentsOnResize = false;
+
+  private _fragmentsResizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private _fragmentsResizePending = false;
 
   /**
    * The GPU API this renderer was built on: `"webgl"` unless the
@@ -338,6 +352,10 @@ export class SimpleRenderer extends BaseRenderer {
   dispose() {
     this.enabled = false;
     this.setupEvents(false);
+    if (this._fragmentsResizeTimer) {
+      clearTimeout(this._fragmentsResizeTimer);
+      this._fragmentsResizeTimer = null;
+    }
     this.three.domElement.remove();
     if (this._logo) {
       this._logo.remove();
@@ -375,7 +393,34 @@ export class SimpleRenderer extends BaseRenderer {
     // this._renderer2D.setSize(width, height);
     this.onResize.trigger(new THREE.Vector2(width, height));
     this._resizing = false;
+    // After onResize, so the camera already has its new aspect.
+    if (this.updateFragmentsOnResize) this.updateFragmentsAfterResize();
   };
+
+  private updateFragmentsAfterResize() {
+    if (this._fragmentsResizeTimer) {
+      this._fragmentsResizePending = true;
+      return;
+    }
+    this.updateFragments();
+    const tick = () => {
+      if (this._fragmentsResizePending) {
+        this._fragmentsResizePending = false;
+        this.updateFragments();
+        this._fragmentsResizeTimer = setTimeout(tick, 100);
+      } else {
+        this._fragmentsResizeTimer = null;
+      }
+    };
+    this._fragmentsResizeTimer = setTimeout(tick, 100);
+  }
+
+  private updateFragments() {
+    if (!this.enabled) return;
+    const fragments = this.components.get(FragmentsManager);
+    if (!fragments.initialized) return;
+    fragments.core.update(true);
+  }
 
   /**
    * Sets up and manages the event listeners for the renderer.

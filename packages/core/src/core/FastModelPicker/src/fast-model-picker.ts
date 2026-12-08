@@ -12,6 +12,11 @@ import {
   newIdNodeMaterial,
   newNormalNodeMaterial,
 } from "./picker-node-materials";
+import {
+  disposePickMaterialTwins,
+  pickMaterialFor,
+  type PickMaterialTwins,
+} from "./pick-material-twins";
 
 /**
  * Attachment index of each pick output in the pick render target. Matches
@@ -282,16 +287,28 @@ function decodePoint(pixel: Uint8Array, frame: PickFrame) {
  * Decodes the {@link PickOutput.normal} pixel into a unit world-space
  * normal, or `null` over empty space.
  */
-function decodeNormal(pixel: Uint8Array) {
+/** @internal Exported for tests. */
+export function decodeNormal(pixel: Uint8Array) {
   if (pixel[3] === 0) return null; // void pixel — nothing rendered here
   // No zero-length guard: the shader writes a unit normal, and byte
   // quantization can't land all three channels within 1/255 of the origin,
   // so the shortest vector this can decode is still well clear of zero.
   return new THREE.Vector3(
-    (pixel[0] / 255) * 2 - 1,
-    (pixel[1] / 255) * 2 - 1,
-    (pixel[2] / 255) * 2 - 1,
+    decodeNormalChannel(pixel[0]),
+    decodeNormalChannel(pixel[1]),
+    decodeNormalChannel(pixel[2]),
   ).normalize();
+}
+
+/**
+ * One channel of an encoded normal. A zero component is written as 0.5, which
+ * an 8-bit target can only store as 127 or 128; both decode to 0 here instead
+ * of +-1/255, so faces that are axis-aligned come back exactly axis-aligned
+ * (and a clipping plane made from them is not tilted by ~0.2 degrees).
+ */
+function decodeNormalChannel(value: number) {
+  if (value === 127 || value === 128) return 0;
+  return (value / 255) * 2 - 1;
 }
 
 async function itemIdToLocalId(
@@ -419,11 +436,17 @@ export class FastModelPicker implements Disposable {
   private _debugContainer?: HTMLDivElement;
 
   /**
-   * Writes every {@link PickOutput} on each draw. Set as the scene's
-   * `overrideMaterial` for the pick render, so fragments' materials are
-   * never swapped.
+   * Writes every {@link PickOutput} on each draw. Each pickable shell is drawn
+   * with it, or with its twin on the faces and polygon offset of the shell's
+   * own material (see {@link swapInPickMaterial}), for the pick render only.
    */
   private _pickMaterial: THREE.ShaderMaterial;
+
+  /** The twins of each pick material by faces and polygon offset, made once. */
+  private _pickTwins: PickMaterialTwins = new Map();
+
+  /** The material each shell draws with outside the pick, given back by {@link restorePickables}. */
+  private _ownMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
 
   /** Snapshot of the world camera with a narrowed projection. */
   private _pickCamera = new PickCamera();
@@ -446,7 +469,6 @@ export class FastModelPicker implements Disposable {
 
   /** Undo log for {@link collectPickables}, drained by {@link restorePickables}. */
   private _hidden: THREE.Object3D[] = [];
-  private _forcedOverrides: THREE.Material[] = [];
 
   private _walkNodes: THREE.Object3D[] = [];
   private _walkOwners: (string | null)[] = [];
@@ -601,6 +623,7 @@ export class FastModelPicker implements Disposable {
     this.mouse.dispose();
     this.removeDebugCanvas();
     this._pickMaterial.dispose();
+    disposePickMaterialTwins(this._pickTwins);
     this._pickTarget?.dispose();
     this._pickTarget = undefined;
     this._debugTarget?.dispose();
@@ -778,6 +801,7 @@ export class FastModelPicker implements Disposable {
 
       // See `renderPick` for why each of these is set.
       scene.background = null;
+      scene.overrideMaterial = null;
       if (shadowMap) {
         shadowMap.autoUpdate = false;
         shadowMap.needsUpdate = false;
@@ -789,7 +813,7 @@ export class FastModelPicker implements Disposable {
         if (!request[name]) continue;
         const material = materials[name];
         const target = targets[name];
-        scene.overrideMaterial = material;
+        this.swapInPickMaterial(material);
         renderer.setRenderTarget(target);
         renderer.clear(true, true, false);
         if (name === "id") {
@@ -981,7 +1005,7 @@ export class FastModelPicker implements Disposable {
     out: PickBuffers,
   ): PickFrame | null {
     if (!this.enabled || !this.world.renderer) return null;
-    // `overrideMaterial` only applies to a `THREE.Scene`.
+    // The pick sets `background` and `overrideMaterial`, which only a `THREE.Scene` has.
     const scene = this.world.scene.three as THREE.Scene;
     if (!scene.isScene) return null;
     const fragments = this.components.get(FragmentsManager);
@@ -1015,7 +1039,10 @@ export class FastModelPicker implements Disposable {
       // geometry, which then decode to a bogus hit instead of void
       // (issues #737 / #773).
       scene.background = null;
-      scene.overrideMaterial = material;
+      // Each shell is drawn with the pick material swapped in on it. An
+      // app's scene-wide override would win over them, so none during the pick.
+      scene.overrideMaterial = null;
+      this.swapInPickMaterial(material);
       // `render()` refreshes shadow maps every call. The pick reads no
       // shadows, and must not consume a refresh the app requested.
       shadowMap.autoUpdate = false;
@@ -1207,32 +1234,51 @@ export class FastModelPicker implements Disposable {
       this._byteToModel.set(byte, modelId);
     }
 
-    this.allowOverride(mesh.material);
     return byte;
   }
 
   /**
-   * Three skips `scene.overrideMaterial` for materials with
-   * `allowOverride === false`, which would draw a shell with its own shader
-   * into the pick outputs.
+   * Draws every shell {@link collectPickables} tagged with `pass`, swapped in
+   * on the mesh itself (#879, as the beta picker does): the pass, or its twin
+   * on the faces and polygon offset of the shell's own material, see
+   * {@link pickMaterialFor}. A material array keeps its length, so three draws
+   * the same groups, and a slot three skips (`visible: false`, hidden items)
+   * stays skipped. The shell's own material is given back by
+   * {@link restorePickables}; calling this again for the next pass swaps the
+   * pass, not the original.
    */
-  private allowOverride(material: THREE.Material | THREE.Material[]) {
-    if (Array.isArray(material)) {
-      for (const entry of material) this.allowOverride(entry);
-      return;
+  private swapInPickMaterial(pass: THREE.Material) {
+    for (const node of this._meshBytes.keys()) {
+      const mesh = node as THREE.Mesh;
+      let own = this._ownMaterials.get(mesh);
+      if (!own) {
+        own = mesh.material;
+        this._ownMaterials.set(mesh, own);
+      }
+      if (Array.isArray(own)) {
+        const slots: THREE.Material[] = new Array(own.length);
+        for (let i = 0; i < own.length; i++) {
+          const slot = own[i];
+          slots[i] =
+            slot && slot.visible === false
+              ? slot
+              : pickMaterialFor(this._pickTwins, pass, slot);
+        }
+        mesh.material = slots;
+      } else {
+        mesh.material =
+          own && own.visible === false
+            ? own
+            : pickMaterialFor(this._pickTwins, pass, own);
+      }
     }
-    if (!material || material.allowOverride !== false) return;
-    material.allowOverride = true;
-    this._forcedOverrides.push(material);
   }
 
   private restorePickables() {
     for (const object of this._hidden) object.visible = true;
-    for (const material of this._forcedOverrides) {
-      material.allowOverride = false;
-    }
+    for (const [mesh, own] of this._ownMaterials) mesh.material = own;
+    this._ownMaterials.clear();
     this._hidden.length = 0;
-    this._forcedOverrides.length = 0;
     this._walkNodes.length = 0;
     this._walkOwners.length = 0;
     this._meshBytes.clear();
@@ -1339,15 +1385,19 @@ export class FastModelPicker implements Disposable {
     });
 
     // One material draws every model, so the model byte is set per draw.
-    material.onBeforeRender = (
+    // A method on the material drawn (`this`): its twins share it, and the
+    // uniforms object, see `pickMaterialFor`.
+    const meshBytes = this._meshBytes;
+    material.onBeforeRender = function setModelByte(
+      this: THREE.ShaderMaterial,
       _renderer,
       _scene,
       _camera,
       _geometry,
       object,
-    ) => {
-      material.uniforms.modelByte.value = this._meshBytes.get(object) ?? 0;
-      material.uniformsNeedUpdate = true;
+    ) {
+      this.uniforms.modelByte.value = meshBytes.get(object) ?? 0;
+      this.uniformsNeedUpdate = true;
     };
 
     return material;

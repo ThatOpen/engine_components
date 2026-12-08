@@ -1,5 +1,6 @@
 import { FragmentsManager, ModelIdMap } from "../FragmentsManager";
 import { Components, Component } from "../../core";
+import { ModelIdMapUtils } from "../../utils";
 
 /**
  * A component that manages visibility of fragments within a 3D scene. It extends the base Component class and provides methods to control fragment visibility and isolation. 📕 [Tutorial](https://docs.thatopen.com/Tutorials/Components/Core/Hider). 📘 [API](https://docs.thatopen.com/api/@thatopen/components/classes/Hider).
@@ -33,7 +34,9 @@ export class Hider extends Component {
     const promises = [];
 
     if (modelIdMap) {
-      for (const [modelId, localIds] of Object.entries(modelIdMap)) {
+      // An edited item is drawn by its delta model: reach it by parent ids too.
+      const map = ModelIdMapUtils.withDeltaModels(modelIdMap, fragments.list);
+      for (const [modelId, localIds] of Object.entries(map)) {
         const model = fragments.list.get(modelId);
         if (!model) continue;
         promises.push(model.setVisible([...localIds], visible));
@@ -71,7 +74,8 @@ export class Hider extends Component {
   async toggle(modelIdMap: ModelIdMap) {
     const promises: Promise<void>[] = [];
     const fragments = this.components.get(FragmentsManager);
-    for (const [modelId, localIds] of Object.entries(modelIdMap)) {
+    const map = ModelIdMapUtils.withDeltaModels(modelIdMap, fragments.list);
+    for (const [modelId, localIds] of Object.entries(map)) {
       const model = fragments.list.get(modelId);
       if (!model) continue;
       promises.push(model.toggleVisible([...localIds]));

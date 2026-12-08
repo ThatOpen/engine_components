@@ -46,6 +46,17 @@ export class IDSSpecifications extends Component {
 
   IDSInfo?: IDSInfo;
 
+  /**
+   * When `true`, an element is applicable to a specification only if it
+   * matches every applicability facet, as the IDS standard requires. Off by
+   * default so existing checks give the same results: then an element that
+   * matches any applicability facet is applicable. Facets that are not fully
+   * supported yet (Attribute, Classification, PartOf) match nothing, so with
+   * this on, specifications that use them in their applicability select no
+   * element.
+   */
+  strictApplicability = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
@@ -218,9 +229,16 @@ export class IDSSpecifications extends Component {
         specification.description = description;
         specification.instructions = instructions;
         specification.requirementsDescription = requirementsDescription;
+        // minOccurs/maxOccurs on <applicability> express the specification's
+        // required/optional/prohibited semantics (see
+        // IDSSpecification.applicabilityCardinality).
         const { minOccurs, maxOccurs } = applicability ?? {};
-        if (typeof minOccurs === "number") specification.minOccurs = minOccurs;
-        if (typeof maxOccurs === "number") specification.maxOccurs = maxOccurs;
+        if (typeof minOccurs === "number") {
+          specification.applicabilityMinOccurs = minOccurs;
+        }
+        if (typeof maxOccurs === "number") {
+          specification.applicabilityMaxOccurs = maxOccurs;
+        }
         specification.applicability.add(...applicabilities);
         specification.requirements.add(...reqs);
         result.push(specification);

@@ -92,6 +92,19 @@ export interface BCFTopicsConfig {
   ignoreIncompleteTopicsOnImport: boolean;
 
   exportCustomDataAsLabels: boolean;
+
+  /**
+   * If true, the exported viewpoint files follow the BCF-XML schema of the
+   * exported version strictly: AuthoringToolId as a child element of
+   * Component, the 3.0 colouring with its Components wrapper, AspectRatio
+   * only in 3.0 and after FieldOfView / ViewToWorldScale, and viewpoint files
+   * named by guid.
+   * If false, they are written as in previous versions (a viewpoint file is
+   * named by its title when that title is a safe, unique file name).
+   * Archives written either way import with this library.
+   * @default false
+   */
+  schemaCompliantExport?: boolean;
 }
 
 type BCFTopicsConfigType = {
@@ -110,6 +123,7 @@ type BCFTopicsConfigType = {
   fallbackVersionOnImport: SelectSettingControl;
   ignoreIncompleteTopicsOnImport: BooleanSettingsControl;
   exportCustomDataAsLabels: BooleanSettingsControl;
+  schemaCompliantExport: BooleanSettingsControl;
 };
 
 export class BCFTopicsConfigManager extends Configurator<
@@ -178,6 +192,10 @@ export class BCFTopicsConfigManager extends Configurator<
       value: false,
     },
     exportCustomDataAsLabels: {
+      type: "Boolean" as const,
+      value: false,
+    },
+    schemaCompliantExport: {
       type: "Boolean" as const,
       value: false,
     },
@@ -300,5 +318,13 @@ export class BCFTopicsConfigManager extends Configurator<
 
   set exportCustomDataAsLabels(value) {
     this._config.exportCustomDataAsLabels.value = value;
+  }
+
+  get schemaCompliantExport() {
+    return this._config.schemaCompliantExport.value;
+  }
+
+  set schemaCompliantExport(value) {
+    this._config.schemaCompliantExport.value = value;
   }
 }

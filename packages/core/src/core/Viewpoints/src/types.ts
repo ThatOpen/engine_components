@@ -279,4 +279,17 @@ export interface BCFViewpoint {
    * Optional array of bitmaps associated with the viewpoint.
    */
   bitmaps?: ViewpointBitmap[];
+
+  /**
+   * Not part of the BCF API. Marks how the camera and clipping planes are
+   * written. Missing (or below 2): the layout written by earlier versions of
+   * this library (camera in the three.js axes, Y up; clipping planes without
+   * the base coordination matrix, direction pointing to the kept half). It is
+   * read exactly as before.
+   * 2: BCF-API compliant (Z up, model coordinates, direction pointing to the
+   * clipped half). Written by `Viewpoint.toJSON()` when
+   * `Viewpoints.config.bcfCompliantJSON` is on. Set it yourself to read JSON
+   * that comes from another BCF-API source.
+   */
+  format_version?: number;
 }

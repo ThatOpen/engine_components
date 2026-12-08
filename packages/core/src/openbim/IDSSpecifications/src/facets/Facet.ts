@@ -89,6 +89,8 @@ export abstract class IDSFacet {
     facetParameter: IDSFacetParameter,
     parameter: IDSFacetParameterName,
     checks?: IDSCheck[],
+    cardinality: IDSSimpleCardinality | IDSConditionalCardinaltiy = this
+      .cardinality,
   ) => {
     const checkLog: IDSCheck = {
       parameter,
@@ -110,21 +112,19 @@ export abstract class IDSFacet {
     }
 
     if (facetParameter.type === "pattern") {
-      const regex = new RegExp(facetParameter.parameter);
+      // XSD patterns match the whole value, not a substring.
+      const regex = new RegExp(`^(?:${facetParameter.parameter})$`);
       pass = regex.test(String(value));
     }
 
     if (facetParameter.type === "length") {
+      // Every given limit must hold, not just the last one checked.
       const { min, length, max } = facetParameter.parameter;
-      if (length !== undefined) {
-        pass = String(value).length === length;
-      }
-      if (min !== undefined) {
-        pass = String(value).length >= min;
-      }
-      if (max !== undefined) {
-        pass = String(value).length <= max;
-      }
+      const valueLength = String(value).length;
+      pass =
+        (length === undefined || valueLength === length) &&
+        (min === undefined || valueLength >= min) &&
+        (max === undefined || valueLength <= max);
     }
 
     if (facetParameter.type === "bounds" && typeof value === "number") {
@@ -144,8 +144,8 @@ export abstract class IDSFacet {
       pass = minPass && maxPass;
     }
 
-    if (this.cardinality === "prohibited") pass = !pass;
-    if (this.cardinality === "optional") pass = true;
+    if (cardinality === "prohibited") pass = !pass;
+    if (cardinality === "optional") pass = true;
 
     checkLog.pass = pass;
     return checkLog.pass;

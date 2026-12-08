@@ -495,7 +495,12 @@ export class SlopeAnnotationsTool extends DrawingTool {
       .copy(mid)
       .addScaledVector(perp, style.textOffset + halfTextHeight);
     labelGroup.position.y = 0.005;
-    labelGroup.rotation.y = Math.atan2(-ann.direction.z, ann.direction.x);
+    // Keep the text readable, like the linear and angle annotations: an
+    // arrow pointing left (or down the sheet) would otherwise turn it upside
+    // down. Only the label turns; the arrow keeps pointing downhill.
+    let angle = Math.atan2(-ann.direction.z, ann.direction.x);
+    if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+    labelGroup.rotation.y = angle;
   }
 
   // ─── Selection & handles ─────────────────────────────────────────────────────

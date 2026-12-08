@@ -62,6 +62,7 @@ import { contourTilesNode } from "./core/polish/contour-tiles.mjs";
 import { sunStateNew } from "./core/polish/sun-shadow.mjs";
 import { PostproductionAspect, flipsFor } from "./core/polish/manners.mjs";
 import { targetAwareMRT } from "./target-aware-mrt.mjs";
+import { threeWebGPUExport } from "./three-webgpu.mjs";
 
 /**
  * 🔴 THE PASS-LEVEL FACE CHANNEL IS A SENTINEL, NOT AN ATTRIBUTE READ.
@@ -106,7 +107,7 @@ export const OVERLAY_KNOBS = { proxy: false };
 
 function overlayPassClasses() {
   if (passClasses) return passClasses;
-  const { PassNode } = THREE;
+  const PassNode = threeWebGPUExport("PassNode");
 
   /** The scene pass, with the overlay materials hidden while it draws (WebGL's `hideForCapture`). */
   class ScenePass extends PassNode {
@@ -600,7 +601,7 @@ export function mountComposition(renderer, scene, camera, options = {}) {
   if (wantsNormal && !normalFromDepth) channels.normal = vec4(normalView.mul(0.5).add(0.5), 0);
   // Target-aware, so merging it with a material's own MRT never names a channel this pass lacks.
   const passMRT = targetAwareMRT(channels);
-  const materialBlending = new THREE.BlendMode(THREE.MaterialBlending);
+  const materialBlending = new (threeWebGPUExport("BlendMode"))(threeWebGPUExport("MaterialBlending"));
   for (const name of ["face", "normal"]) {
     // ⚠️ NOT on a one-byte face: material blending on a translucent surface reads the target's alpha, which an
     // R8 attachment does not have, and WebGPU rejects the pipeline ("reading alpha but it is missing from
@@ -698,7 +699,7 @@ export function mountComposition(renderer, scene, camera, options = {}) {
     sceneScale,
   });
 
-  const post = new THREE.RenderPipeline(renderer);
+  const post = new (threeWebGPUExport("RenderPipeline"))(renderer);
   // The composite tonemaps and gamma-encodes on its own, as the WebGL one does.
   post.outputColorTransform = false;
   // The same FXAA as the WebGL pipeline's, not three's `FXAANode`: see `deferred-fxaa.mjs` for the measured

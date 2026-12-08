@@ -31,19 +31,22 @@ interface OutlineGroupState {
    */
   attached: Map<string, Set<THREE.Mesh>>;
   /**
-   * Bumped by every update request and whenever every proxy is detached
-   * ({@link Outliner.clean}, {@link Outliner.remove}). An update applies its
-   * result only if the revision it started with is still current when its
-   * queries return, so the latest request supersedes any still running and a
-   * superseded one changes nothing.
+   * The running sync loop for this group, or null when idle. Requests made
+   * while it runs set {@link syncRequested} and the loop runs one more pass,
+   * so two passes never overlap on {@link attached}.
    */
-  revision: number;
+  syncing: Promise<void> | null;
+  /** Set when a sync is requested while {@link syncing} runs. */
+  syncRequested: boolean;
   /**
-   * The latest update requested for this group; superseded updates settle with
-   * it. Cleared when every proxy is detached, so an update superseded that way
-   * never settles with itself.
+   * Callers of an update not yet taken by a pass. A pass takes them all when
+   * it starts and settles them when it ends, so an awaited update settles as
+   * soon as one pass that started after it is done, however many more passes
+   * tiles streaming in or out ask for (#837).
    */
-  update?: Promise<void>;
+  waiting: { resolve: () => void; reject: (error: unknown) => void }[];
+  /** What was outlined after the last pass, in a word: a pass that changes nothing asks for no frame. */
+  said?: string;
   activeStyles: Set<string>;
   styleCallbacks: {
     [style: string]: {
@@ -430,7 +433,9 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     state = {
       map: {},
       attached: new Map(),
-      revision: 0,
+      syncing: null,
+      syncRequested: false,
+      waiting: [],
       activeStyles: new Set(),
       styleCallbacks: {},
     };
@@ -512,24 +517,63 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
   }
 
   /**
-   * Brings the group's proxies in line with its map.
+   * Brings the group's proxies in line with its map, and resolves once a pass
+   * that started after this request is done.
    *
-   * Requests arrive from many places at once — adding or removing items,
-   * highlighter styles, and every tile a model streams in or evicts — so each
-   * request supersedes the update still running: only the latest applies its
-   * result. A superseded request settles with the one that replaced it, so
-   * callers awaiting it resume once the outline reflects their change.
+   * Requests arrive from many places at once (adding or removing items,
+   * highlighter styles, tiles streaming in or out). They are batched: while a
+   * pass runs, further requests ask for one more pass after it, so the
+   * attach and detach diffs never interleave. A pass whose map was replaced
+   * meanwhile ({@link clean}, the highlighter styles) applies nothing and the
+   * loop asks again with the new one.
    */
   private updateGroup(name: string): Promise<void> {
     const state = this.ensureGroup(name);
-    const revision = ++state.revision;
-    state.update = this.syncGroup(name, state, revision)
-      .catch((error) => {
-        // A superseded update's failure is moot: none of its result would apply.
-        if (state.revision === revision) throw error;
-      })
-      .then(() => (state.revision === revision ? undefined : state.update));
-    return state.update;
+    return new Promise<void>((resolve, reject) => {
+      state.waiting.push({ resolve, reject });
+      this.refreshGroup(name);
+    });
+  }
+
+  /**
+   * Asks for a pass without waiting for it: tiles streaming in or out of one
+   * of the group's models. Nobody awaits these, so they never hold back an
+   * awaited update.
+   */
+  private refreshGroup(name: string) {
+    const state = this._groups.get(name);
+    if (!state) return;
+    state.syncRequested = true;
+    if (state.syncing) return;
+    state.syncing = this.syncLoop(name, state);
+  }
+
+  private async syncLoop(name: string, state: OutlineGroupState) {
+    let taken: OutlineGroupState["waiting"] = [];
+    try {
+      while (state.syncRequested && this._groups.get(name) === state) {
+        state.syncRequested = false;
+        taken = state.waiting.splice(0);
+        const applied = await this.syncGroup(name, state);
+        if (applied) {
+          for (const { resolve } of taken) resolve();
+        } else {
+          // The map changed while this pass asked: its callers wait for the
+          // pass the loop runs next, with the map as it is now.
+          state.waiting.unshift(...taken);
+        }
+        taken = [];
+      }
+    } catch (error) {
+      for (const { reject } of [...taken, ...state.waiting.splice(0)]) {
+        reject(error);
+      }
+      state.syncRequested = false;
+    } finally {
+      state.syncing = null;
+    }
+    // Stopped because the group was removed: nothing left to wait for.
+    for (const { resolve } of state.waiting.splice(0)) resolve();
   }
 
   /**
@@ -547,12 +591,8 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
    * Outline color, fill, and thickness come from the pass's group config.
    * The Outliner only feeds it the geometry slices.
    */
-  private async syncGroup(
-    name: string,
-    state: OutlineGroupState,
-    revision: number,
-  ) {
-    if (!this.world) return;
+  private async syncGroup(name: string, state: OutlineGroupState) {
+    if (!this.world) return true;
     const renderer = this.getRenderer();
     const pass = renderer.postproduction.outlinePass;
 
@@ -572,7 +612,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     const nextAttached = new Map<string, Set<THREE.Mesh>>();
 
     // Fetched alongside the chunk queries and applied with their result, so
-    // points follow the same revision check as the tiles.
+    // points follow the same checks as the tiles.
     const points =
       name === DEFAULT_GROUP && this.outlinePositions
         ? fragments.getPositions(map)
@@ -611,10 +651,17 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
       points,
     ]);
 
-    // Superseded while the queries ran, by a newer update or by a clean or
-    // remove: the result is stale, and the attachments and points are no
-    // longer ours to change.
-    if (state.revision !== revision) return;
+    // The group was removed while the chunks were asked: attaching them now
+    // would bring back outlines nobody cleans up.
+    if (this._groups.get(name) !== state) return true;
+
+    // The map was replaced while it was asked ({@link clean}, the highlighter
+    // styles): the result is of a selection there no longer is, and putting it
+    // back would leave an outline on items no longer chosen. Asked again.
+    if (state.map !== map) {
+      state.syncRequested = true;
+      return false;
+    }
 
     if (positions) {
       const attribute = new THREE.Float32BufferAttribute(
@@ -629,6 +676,9 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
 
       this._points.geometry.setAttribute("position", attribute);
     }
+
+    // What is outlined, said in a word: the tiles and the ranges of each.
+    let said = "";
 
     // Attach (or refresh) every tile that came back; track attachments
     // for next-time diffs.
@@ -645,13 +695,14 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
           name,
         );
         attached.add(tile);
+        said += `${tile.id}:${entry.position.join(",")}/${entry.size.join(",")};`;
       }
       nextAttached.set(modelId, attached);
     }
 
     // Detach proxies attached before but not in the new result. Covers item
     // removal and items that moved to a different group. Read now, not before
-    // the queries: nothing awaits between here and the revision check, so this
+    // the queries: nothing awaits between here and the checks above, so this
     // is exactly what is drawn.
     for (const [modelId, prev] of state.attached) {
       const next = nextAttached.get(modelId) ?? new Set<THREE.Mesh>();
@@ -661,8 +712,15 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     }
 
     state.attached = nextAttached;
-    // The change shows at once in MANUAL renderer mode too.
-    this.wake();
+    // A frame only when the outline changed: a frame updates the models'
+    // view, which re-syncs the group, which would ask for another frame. The
+    // change shows at once in MANUAL renderer mode too.
+    // (Points are opt-in and not said in the word: they always ask.)
+    if (positions || said !== state.said) {
+      state.said = said;
+      this.wake();
+    }
+    return true;
   }
 
   /**
@@ -670,8 +728,9 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
    * map. Used by `clean` and `remove`.
    */
   private detachAll(state: OutlineGroupState, group = DEFAULT_GROUP) {
-    state.revision++;
-    state.update = undefined;
+    // Whatever was outlined is gone: the next pass that outlines anything
+    // asks for a frame.
+    state.said = undefined;
     // The world can be disposed on its own, which leaves its renderer `null`
     // and nothing to detach from.
     if (!this.world?.renderer) {
@@ -703,12 +762,25 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     const model = fragments.list.get(modelId);
     if (!model) return;
     const onChange = () => this.scheduleViewSync(modelId);
+    // A proxy shares its tile's buffers, which fragments frees when it
+    // deletes the tile. Detach in that same turn, outside the debounce: a
+    // frame drawn before the next sync would draw freed buffers and throw.
+    const onBeforeTileDelete = ({ value: tile }: { value: THREE.Mesh }) => {
+      if (!this.world) return;
+      for (const [groupName, state] of this._groups) {
+        if (!state.attached.get(modelId)?.delete(tile)) continue;
+        const pass = this.getRenderer().postproduction.outlinePass;
+        pass.detachOutlinedTile(tile, groupName);
+      }
+    };
     model.tiles.onItemSet.add(onChange);
     model.tiles.onItemDeleted.add(onChange);
+    model.tiles.onBeforeDelete.add(onBeforeTileDelete);
     model.onViewUpdated.add(onChange);
     this._tileListeners.set(modelId, () => {
       model.tiles.onItemSet.remove(onChange);
       model.tiles.onItemDeleted.remove(onChange);
+      model.tiles.onBeforeDelete.remove(onBeforeTileDelete);
       model.onViewUpdated.remove(onChange);
       const timer = this._viewSyncTimers.get(modelId);
       if (timer !== undefined) clearTimeout(timer);
@@ -721,9 +793,7 @@ export class Outliner extends OBC.Component implements OBC.Disposable {
     // Cheap for groups that don't reference it.
     for (const [groupName, state] of this._groups) {
       const localIds = state.map[modelId];
-      if (localIds && localIds.size > 0) {
-        this.updateGroup(groupName).catch(() => undefined);
-      }
+      if (localIds && localIds.size > 0) this.refreshGroup(groupName);
     }
   }
 

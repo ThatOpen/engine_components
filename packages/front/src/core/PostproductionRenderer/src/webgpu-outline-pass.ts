@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 import { outlineIndex } from "./outline-index";
 
 const PALETTE_SIZE = 256;
@@ -400,15 +401,15 @@ export class WebGPUOutlinePass {
    * (a `fragmentNode` override bypasses the node clipping setup).
    */
   private buildGhostMaterial(id: number, priority: number): THREE.Material {
-    const TSL = (THREE as any).TSL;
-    if (!TSL || typeof (THREE as any).NodeMaterial !== "function") {
+    const TSL = threeWebGPUExport("TSL");
+    if (!TSL || typeof threeWebGPUExport("NodeMaterial") !== "function") {
       throw new Error(
         "WebGPUOutlinePass: `three` must resolve to the webgpu build (ESGPU) " +
           "before outline groups are created.",
       );
     }
     const { vec4, Fn } = TSL;
-    const material = new (THREE as any).NodeMaterial();
+    const material = new (threeWebGPUExport("NodeMaterial"))();
     material.fragmentNode = Fn(() => vec4(id / 255, 0, 0, 1))();
     material.depthTest = true;
     material.depthWrite = true;

@@ -200,4 +200,29 @@ export class ModelIdMapUtils {
 
     return result;
   }
+
+  /**
+   * Returns a copy of the map where every model that has a delta model (made
+   * by the fragments editor) also lists the same localIds under its delta
+   * model. An edited item is drawn by the delta model while the parent's copy
+   * is hidden, so a map holding parent ids must reach the delta as well.
+   * Models without a delta model are copied as they are.
+   * @param map - The ModelIdMap, usually holding parent model ids.
+   * @param models - The loaded models, e.g. `FragmentsManager.list`.
+   * @returns A new ModelIdMap.
+   */
+  static withDeltaModels(
+    map: ModelIdMap,
+    models: {
+      get(modelId: string): { deltaModelId?: string | null } | undefined;
+    },
+  ) {
+    const result = ModelIdMapUtils.clone(map);
+    for (const [modelId, ids] of Object.entries(map)) {
+      const deltaModelId = models.get(modelId)?.deltaModelId;
+      if (!deltaModelId) continue;
+      ModelIdMapUtils.add(result, { [deltaModelId]: ids });
+    }
+    return result;
+  }
 }

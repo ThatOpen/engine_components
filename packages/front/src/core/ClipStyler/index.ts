@@ -34,6 +34,12 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
 
   private _visible = true;
 
+  /** Linked edges hidden because their clipping plane is disabled (#878). */
+  private _planeDisabled = new Set<ClipEdges>();
+
+  /** Linked edges hidden while their clipping plane is dragged. */
+  private _dragged = new Set<ClipEdges>();
+
   /**
    * Gets the visibility state of the edges.
    */
@@ -48,7 +54,8 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
   set visible(active: boolean) {
     this._visible = active;
     for (const [, edges] of this.list) {
-      edges.visible = active;
+      edges.visible =
+        active && !this._planeDisabled.has(edges) && !this._dragged.has(edges);
     }
   }
 
@@ -71,6 +78,12 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
     }
     const id = config?.id ?? OBC.UUID.create();
     this.list.set(id, edges);
+    // Edges disposed from outside (for example by their linked plane) leave
+    // the list, so nothing keeps updating a section that is gone (#876).
+    // Deleting from the list disposes them too; `dispose()` runs once.
+    edges.onDisposed.add(() => {
+      if (this.list.get(id) === edges) this.list.delete(id);
+    });
   }
 
   /**
@@ -133,9 +146,70 @@ export class ClipStyler extends OBC.Component implements OBC.Disposable {
     edges.visible = true;
     const link = config?.link !== undefined ? config.link : true;
     if (link) {
-      clippingPlane.onDraggingEnded.add(() => edges.update());
-      clippingPlane.onDisposed.add(() => edges.dispose());
-      // TODO: Add here the visibility toggle based on clippingPlane.visible chanages
+      // A dragged plane hides its old section: the cut is retaken when the
+      // drag ends, which can take a while on a large model, and until then
+      // the old lines and fills would float where the plane no longer is.
+      // Shown again when the cut for the LAST drag is in, so a drag that
+      // ends while an earlier cut still runs does not bring that one back.
+      let drags = 0;
+      const showIfAllowed = () => {
+        if (this._planeDisabled.has(edges) || this._dragged.has(edges)) return;
+        edges.visible = this._visible;
+      };
+      const onDraggingStarted = () => {
+        drags++;
+        this._dragged.add(edges);
+        edges.visible = false;
+      };
+      const onDraggingEnded = async () => {
+        const mine = drags;
+        let failed = false;
+        try {
+          await edges.update();
+        } catch (error) {
+          failed = true;
+          console.warn("ClipStyler: the section could not be updated.", error);
+        }
+        // A newer drag started meanwhile: the cut that one ends with shows it.
+        if (mine !== drags) return;
+        this._dragged.delete(edges);
+        // A failed cut is not shown where the plane no longer is.
+        if (!failed) showIfAllowed();
+      };
+      const onPlaneDisposed = () => edges.dispose();
+      clippingPlane.onDraggingStarted.add(onDraggingStarted);
+      clippingPlane.onDraggingEnded.add(onDraggingEnded);
+      clippingPlane.onDisposed.add(onPlaneDisposed);
+      // Follow the plane's enabled state: a disabled plane no longer cuts
+      // the model, so its section hides, and it shows again with a fresh
+      // update when the plane is enabled (#878). The plane reports its
+      // changes through `clipper.list.onItemUpdated`.
+      let enabled = clippingPlane.enabled;
+      const onPlaneUpdated = ({ value }: { value: OBC.SimplePlane }) => {
+        if (value !== clippingPlane || value.enabled === enabled) return;
+        enabled = value.enabled;
+        if (enabled) {
+          this._planeDisabled.delete(edges);
+          showIfAllowed();
+          edges.update();
+        } else {
+          this._planeDisabled.add(edges);
+          edges.visible = false;
+        }
+      };
+      clipper.list.onItemUpdated.add(onPlaneUpdated);
+      if (!enabled) {
+        this._planeDisabled.add(edges);
+        edges.visible = false;
+      }
+      edges.onDisposed.add(() => {
+        clippingPlane.onDraggingStarted.remove(onDraggingStarted);
+        clippingPlane.onDraggingEnded.remove(onDraggingEnded);
+        clippingPlane.onDisposed.remove(onPlaneDisposed);
+        clipper.list.onItemUpdated.remove(onPlaneUpdated);
+        this._planeDisabled.delete(edges);
+        this._dragged.delete(edges);
+      });
     }
     return edges;
   }

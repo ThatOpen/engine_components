@@ -207,8 +207,11 @@ export class SimplePlane implements Disposable, Hideable {
       throw new Error("The given world must have a renderer!");
     }
 
-    this.normal = normal;
-    this.origin = origin;
+    // Own copies: the plane writes into these later (`reset`,
+    // `setFromNormalAndCoplanarPoint`), which must never change the
+    // caller's vectors (#885).
+    this.normal = normal.clone();
+    this.origin = origin.clone();
     this._sizeMultiplier = size;
 
     // See the comment on the `enabled` setter above for why we read
@@ -252,6 +255,10 @@ export class SimplePlane implements Disposable, Hideable {
    * @returns {void}
    */
   setFromNormalAndCoplanarPoint(normal: THREE.Vector3, point: THREE.Vector3) {
+    // Copy first: `reset()` writes into `this.normal` / `this.origin`, which
+    // may be the very vectors passed in (#885).
+    normal = normal.clone();
+    point = point.clone();
     this.reset();
     if (!this.normal.equals(normal)) {
       this.normal.copy(normal);
@@ -319,12 +326,16 @@ export class SimplePlane implements Disposable, Hideable {
   private reset() {
     const normal = new THREE.Vector3(1, 0, 0);
     const point = new THREE.Vector3();
+    // Move the helper to the origin before turning it: `lookAt` takes a
+    // point, so it only points the helper along `normal` from (0, 0, 0).
+    // Turning it first left it misaligned when the next normal was exactly
+    // (1, 0, 0), because that second `lookAt` is then skipped (#885).
+    this.origin.copy(point);
+    this._helper.position.copy(point);
     if (!this.normal.equals(normal)) {
       this.normal.copy(normal);
       this._helper.lookAt(normal);
     }
-    this.origin.copy(point);
-    this._helper.position.copy(point);
     this._helper.updateMatrix();
   }
 

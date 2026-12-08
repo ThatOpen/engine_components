@@ -1,7 +1,7 @@
 {
   "name": "@thatopen/components",
   "description": "Collection of core functionalities to author BIM apps.",
-  "version": "3.6.0",
+  "version": "3.6.1",
   "author": "That Open Company",
   "contributors": [
     "Antonio Gonzalez Viegas (https://github.com/agviegas)",
@@ -61,7 +61,7 @@
     "web-ifc": "0.0.77"
   },
   "dependencies": {
-    "fast-xml-parser": "5.7.2",
+    "fast-xml-parser": "5.12.1",
     "jszip": "3.10.1",
     "three-mesh-bvh": "0.9.9"
   },

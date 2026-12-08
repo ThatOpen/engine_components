@@ -2,6 +2,7 @@ import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
 import { Component, Components, Disposable, Event } from "../../core";
 import { FragmentsManager, ModelIdMap } from "../FragmentsManager";
+import { ModelIdMapUtils } from "../../utils";
 
 /**
  * An implementation of bounding box utilities that works for fragments. 📕 [Tutorial](https://docs.thatopen.com/Tutorials/Components/Core/BoundingBoxer). 📘 [API](https://docs.thatopen.com/api/@thatopen/components/classes/BoundingBoxer).
@@ -59,7 +60,9 @@ export class BoundingBoxer extends Component implements Disposable {
   async addFromModelIdMap(items: ModelIdMap) {
     const fragments = this.components.get(FragmentsManager);
     const box = new THREE.Box3();
-    for (const [modelId, localIds] of Object.entries(items)) {
+    // An edited item is drawn by its delta model: frame it by parent ids too.
+    const map = ModelIdMapUtils.withDeltaModels(items, fragments.list);
+    for (const [modelId, localIds] of Object.entries(map)) {
       const model = fragments.list.get(modelId);
       if (!model) continue;
       const itemsBox = await model.getMergedBox([...localIds]);

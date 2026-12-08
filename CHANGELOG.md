@@ -1,5 +1,51 @@
 # Changelog
 
+## components 3.6.1 / components-front 3.6.2 (2026-12-09)
+
+### @thatopen/components 3.6.1
+
+#### Fixes
+- Builds with Next.js: WebGPU-only three members are read through an internal reference (#847, three part).
+- ClipEdges / ClipStyler: `update()` resolves once sections are computed (#873), `dispose()` fires `onDisposed` (#876), removed models drop their sections (#877), linked sections follow their plane's enabled state (#878), only used segments are drawn (#874).
+- SimplePlane helper stays aligned and keeps its own vector copies (#885).
+- Mouse tracks pointerdown, so taps read their own position (#882).
+- FastModelPicker picks what is drawn, on WebGL and WebGPU: side and polygon offset of each mesh's own material (#879).
+- FastModelPicker on WebGPU: picking and snapping work again (the pick materials are never blended).
+- Viewpoint snapshots work on WebGPU: the frame already drawn where the renderer gives it (`screenshot()`), otherwise the scene drawn into a render target; no picture on a lost device (#858).
+- Viewpoint `toJSON()` writes the snapshot as the base64 of its bytes (it wrote the base64 of the text "137,80,78,...", no image).
+- FastModelPicker: axis-aligned normals decode exactly, so a clipping plane made on a flat face is no longer tilted by ~0.2 degrees.
+- Viewpoints: field of view and orthographic height restored (#850), position honours the base coordination matrix (#862), real camera up vector (#861), clipping planes kept and BCF-XML planes read (#863).
+- BCF export is well formed (escaping, `<Exceptions>`, header) and BCF 3.0 colours are read (#825, #826).
+- Clipper and Outliner teardown after the world is disposed no longer throws (#844, thanks zzoraemon043).
+- IDS: the applicability minOccurs/maxOccurs are kept on load and export as `applicabilityMinOccurs` / `applicabilityMaxOccurs` (#851, thanks Helen); applicable items fetched once per run (#866, thanks havs-mc); a single xs:enumeration and several xs:pattern load (#872, thanks 3adoshka).
+- IDS: patterns match the whole value and every length limit applies (#816, thanks Helen); optional and prohibited cardinality applies to the property facet as a whole (#822, thanks Helen); new `IDSSpecification.verify()` gives the specification-level verdict (#852, thanks Helen).
+- Viewpoints: `go()` without a world returns `false` instead of doing nothing (#843, thanks Helen).
+- fast-xml-parser 5.12.1 (#868).
+
+#### Opt-in (defaults unchanged)
+- `IDSSpecifications.strictApplicability`: an element must match every applicability facet, as the IDS standard says (#814, thanks Helen).
+- `camera.orbitMaxDistance` / `orbitMinDistance` (#770), `renderer.updateFragmentsOnResize` (#791), `edgeProjector.exactThinMeshCheck` (#846), `viewpoints.config.bcfCompliantJSON` (#860), viewpoint snapshots through postproduction (#858), `bcfTopics.config.schemaCompliantExport` (#826).
+
+#### Behaviour notes
+- Hoverer `onHoverEnded` fires when the hover really ends (#875).
+- `highlighter.selection` also lists the edited copy of a model under the parent's ids (#845).
+- A clipping plane keeps its own copies of the vectors passed to it (#885).
+- BCF import decodes escaped text such as `&amp;amp;` (#826).
+- `await edges.update()` can reject where it used to resolve (#873).
+
+### @thatopen/components-front 3.6.2
+
+#### Fixes
+- Builds with Next.js (#847, three part).
+- Hoverer and VolumeMeasurement highlight the picked item on tiles with a compacted index (#886).
+- Gloss pass follows the camera after a projection change (#880) and no longer darkens the background (#881).
+- Edge, AO and gloss passes are cut by local clipping planes too (#838).
+- LengthMeasurement: no snap marker while disabled (#871); per-line colour, edge cache, picks after a camera move (#840).
+- LengthMeasurement: a click right after moving the pointer measures its own position instead of the previous one (a quick measure no longer gives 0 m).
+- Outliner: tile proxies detach with the tile (#836); awaited updates settle while tiles stream (#837).
+- Marker clustering stays local to its world, and deleting many markers reclusters once (#870, thanks rayw-lab).
+- SlopeAnnotationsTool label stays readable (#849).
+
 ## [3.4.0](https://github.com/ThatOpen/engine_components/compare/v3.3.2...v3.4.0) (2026-04-09)
 
 

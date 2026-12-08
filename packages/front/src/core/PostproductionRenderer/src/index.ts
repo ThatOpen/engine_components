@@ -3,6 +3,7 @@ import * as OBC from "@thatopen/components";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { AOPass } from "./ao-pass";
+import { localClippingPlanesOf, syncLocalClippingPlanes } from "./local-clipping";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import { EdgeDetectionPass } from "./edge-detection-pass";
@@ -579,6 +580,13 @@ export class Postproduction {
     renderer.clear();
     renderer.setRenderTarget(null);
     renderer.setClearColor(this._clearColor, prevClearAlpha);
+    // Local section planes (`Clipper.localClippingPlanes`) onto the materials the edge, AO and gloss passes draw
+    // with: global planes reach them through three, local ones did not, and the removed part's edges, occlusion
+    // and gloss were drawn over the cut (#838).
+    const local = localClippingPlanesOf(this._renderer);
+    this._edgeDetectionPass?.syncClippingPlanes(local);
+    this._glossPass?.syncClippingPlanes(local);
+    syncLocalClippingPlanes((this._aoPass as any)?.normalMaterial, local);
     this.composer.render();
     for (const material of this.invisibleMaterials) {
       material.visible = material.userData.wasVisibleForPostproduction;
@@ -767,6 +775,18 @@ export class Postproduction {
     }
     if (this._aoPass) {
       this._aoPass.camera = camera;
+      // GTAO decides the projection once, in its constructor: kept in step with the camera it now renders (#880).
+      const gtao = (this._aoPass as any).gtaoMaterial as THREE.ShaderMaterial | undefined;
+      const perspective = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0;
+      if (gtao?.defines && gtao.defines.PERSPECTIVE_CAMERA !== perspective) {
+        gtao.defines.PERSPECTIVE_CAMERA = perspective;
+        gtao.needsUpdate = true;
+      }
+    }
+    // The gloss buffer too: left on the previous camera, it drew a ghost outline of the model after a
+    // projection change (#880).
+    if (this._glossPass) {
+      this._glossPass.renderCamera = camera;
     }
   }
 

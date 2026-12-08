@@ -1,7 +1,7 @@
 import * as FRAGS from "@thatopen/fragments";
 import { Components } from "../../../core/Components";
 import { IDSCheckResult, IDSSpecificationData, IfcVersion } from "./types";
-import { UUID } from "../../../utils";
+import { UUID, ModelIdMapUtils } from "../../../utils";
 import { IDSFacet } from "./facets";
 import { IDSSpecifications } from "..";
 import { ModelIdMap } from "../../../fragments";
@@ -21,17 +21,29 @@ export class IDSSpecification implements IDSSpecificationData {
   instructions?: string;
   requirementsDescription?: string;
 
-  /**
-   * Minimum number of applicable elements: `1` makes the specification
-   * required, `0` optional. Read from `minOccurs` of the applicability.
-   */
-  minOccurs = 1;
+  /** {@link IDSSpecificationData.applicabilityMinOccurs} */
+  applicabilityMinOccurs = 1;
+
+  /** {@link IDSSpecificationData.applicabilityMaxOccurs} */
+  applicabilityMaxOccurs: number | "unbounded" = "unbounded";
 
   /**
-   * Maximum number of applicable elements: `0` makes the specification
-   * prohibited. Read from `maxOccurs` of the applicability.
+   * Derives the applicability's cardinality from
+   * {@link applicabilityMinOccurs}/{@link applicabilityMaxOccurs}, per the 3
+   * combinations the IDS schema allows: 1/"unbounded" (required, at least
+   * one match must exist), 0/"unbounded" (optional, matches aren't
+   * mandatory, but any that exist must satisfy the requirements), 0/0
+   * (prohibited, no match may exist at all). Any other combination isn't
+   * valid per spec, and returns `null`.
    */
-  maxOccurs: number | "unbounded" = "unbounded";
+  get applicabilityCardinality(): "required" | "optional" | "prohibited" | null {
+    const { applicabilityMinOccurs: min, applicabilityMaxOccurs: max } = this;
+    if (min === 1 && max === "unbounded") return "required";
+    if (min === 0 && max === "unbounded") return "optional";
+    if (min === 0 && max === 0) return "prohibited";
+    return null;
+  }
+
   applicability = new FRAGS.DataSet<IDSFacet>();
   requirements = new FRAGS.DataSet<IDSFacet>();
 
@@ -69,18 +81,72 @@ export class IDSSpecification implements IDSSpecificationData {
     modelIds: RegExp[],
     config: { skipIfFails: boolean } = { skipIfFails: true },
   ) {
+    // Nothing to test: skip collecting the applicable elements, as before.
+    if (this.requirements.size === 0) return new FRAGS.DataMap() as IDSCheckResult;
+    return (await this.run(modelIds, config)).result;
+  }
+
+  /**
+   * Tests the models and also applies the specification's cardinality
+   * ({@link applicabilityMinOccurs} / {@link applicabilityMaxOccurs}): a required specification fails when too few
+   * elements are applicable, a prohibited one fails when any is, and an
+   * optional one may pass with none. Requirements of a prohibited
+   * specification are not evaluated.
+   *
+   * @returns `pass` is the specification-level verdict, `applicable` the number
+   * of applicable elements, and `result` the same per-element result as {@link test}.
+   */
+  async verify(
+    modelIds: RegExp[],
+    config: { skipIfFails: boolean } = { skipIfFails: true },
+  ) {
+    const { result, applicable } = await this.run(modelIds, config, true);
+    const max =
+      this.applicabilityMaxOccurs === "unbounded"
+        ? Infinity
+        : this.applicabilityMaxOccurs;
+    let pass = applicable >= this.applicabilityMinOccurs && applicable <= max;
+    if (max > 0) {
+      for (const items of result.values()) {
+        for (const item of items.values()) if (!item.pass) pass = false;
+      }
+    }
+    return { pass, applicable, result };
+  }
+
+  private async run(
+    modelIds: RegExp[],
+    config: { skipIfFails: boolean },
+    skipProhibitedRequirements = false,
+  ) {
     const result: IDSCheckResult = new FRAGS.DataMap();
 
-    if (this.requirements.size === 0) return result;
-
-    // Get applicable elements
-    const entities: ModelIdMap = {};
+    // Get applicable elements. In IDS an element is applicable only when it
+    // matches every applicability facet, so each facet collects its own
+    // matches and the results are intersected.
+    const facetEntities: ModelIdMap[] = [];
     const applicabilityPromises = [];
     for (const facet of this.applicability) {
-      applicabilityPromises.push(facet.getEntities(modelIds, entities));
+      const facetMatches: ModelIdMap = {};
+      facetEntities.push(facetMatches);
+      applicabilityPromises.push(facet.getEntities(modelIds, facetMatches));
     }
 
     await Promise.all(applicabilityPromises);
+    const { strictApplicability } = this.components.get(IDSSpecifications);
+    const entities = strictApplicability
+      ? ModelIdMapUtils.intersect(facetEntities)
+      : ModelIdMapUtils.join(facetEntities);
+
+    let applicable = 0;
+    for (const ids of Object.values(entities)) applicable += ids.size;
+
+    if (
+      this.requirements.size === 0 ||
+      (skipProhibitedRequirements && this.applicabilityMaxOccurs === 0)
+    ) {
+      return { result, applicable };
+    }
 
     // Test applicable elements against requirements. They test the same
     // items, so they share one fetch of each kind of item data.
@@ -94,7 +160,7 @@ export class IDSSpecification implements IDSSpecificationData {
     } finally {
       IDSFacet.endSharedItemsData(entities);
     }
-    return result;
+    return { result, applicable };
   }
 
   /**
@@ -119,7 +185,7 @@ export class IDSSpecification implements IDSSpecificationData {
       : "";
 
     const xml = `<specification ifcVersion="${[...this.ifcVersion].join(" ")}" ${name} ${identifier} ${description} ${instructions}>
-      <applicability minOccurs="${this.minOccurs}" maxOccurs="${this.maxOccurs}">
+      <applicability minOccurs="${this.applicabilityMinOccurs}" maxOccurs="${this.applicabilityMaxOccurs}">
         ${[...this.applicability].map((facet) => facet.serialize("applicability")).join("\n")}
       </applicability>
       <requirements>
