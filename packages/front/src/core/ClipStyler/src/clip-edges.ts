@@ -384,27 +384,60 @@ export class ClipEdges implements OBC.Disposable {
     // (section box, multiple clippers) working.
     if (localMode) this.refreshClippingPlanes();
 
-    const posAttr = new THREE.BufferAttribute(buffer, 3, false);
+    // Only the vertices the cut filled (`index`, two per segment; the fills
+    // index only those) out of the section's fixed scratch buffer.
+    const used = Math.min(buffer.length, index * 3);
+
+    // Each cut gets NEW geometries and the old ones are disposed (#874).
+    // Writing new attributes into the kept geometry (`setPositions`) left the
+    // old attributes' GPU buffers alive: three frees them only when their
+    // geometry is disposed. Measured on WebGPU, about 1,000 lost 64 KB buffers
+    // after a few hundred cuts.
 
     // Update edges
     if (edges) {
-      // Only the used part of the section's buffer (`index` vertices, two per segment): `fromLineSegments`
-      // ignored the draw range and took the whole fixed buffer, so every frame drew 100,000 instanced
-      // segments per model and style however few edges the cut had (#874). An empty cut keeps the old
-      // buffer and draws none of it (a buffer of 0 bytes cannot be made on WebGPU).
-      if (index > 0) {
-        // (`setPositions` sets `instanceCount` to the segments it holds. Not Infinity: WebGL clamps it, but WebGPU
-        // passes it to drawIndexed as is and draws nothing.)
-        edges.geometry.setPositions(buffer.subarray(0, index * 3));
+      if (used > 0) {
+        const fresh = new LineSegmentsGeometry();
+        // Set by hand rather than with `setPositions`, which also walks every
+        // segment twice for bounds nobody reads (the lines are never culled,
+        // `frustumCulled = false`; a ray computes them lazily).
+        const instances = new THREE.InstancedInterleavedBuffer(
+          buffer.slice(0, used),
+          6,
+          1,
+        );
+        fresh.setAttribute(
+          "instanceStart",
+          new THREE.InterleavedBufferAttribute(instances, 3, 0),
+        );
+        fresh.setAttribute(
+          "instanceEnd",
+          new THREE.InterleavedBufferAttribute(instances, 3, 3),
+        );
+        // A finite count, the segments the cut made. Not Infinity: WebGL
+        // clamps it, but WebGPU passes it to drawIndexed as is.
+        fresh.instanceCount = used / 6;
+        const old = edges.geometry;
+        edges.geometry = fresh;
+        old.dispose();
       } else {
+        // An empty cut keeps the old geometry and draws none of it (a buffer
+        // of 0 bytes cannot be made on WebGPU).
         edges.geometry.instanceCount = 0;
       }
     }
-    
+
     // Update fills
     if (fills) {
-      fills.geometry.attributes.position = posAttr;
-      fills.geometry.setIndex(fillsIndices);
+      const fresh = new THREE.BufferGeometry();
+      // Never a buffer of 0 bytes, which WebGPU refuses: an empty cut keeps
+      // one vertex and draws nothing.
+      const positions = used >= 3 ? buffer.slice(0, used) : new Float32Array(3);
+      fresh.setAttribute("position", new THREE.BufferAttribute(positions, 3, false));
+      fresh.setIndex(fillsIndices);
+      const old = fills.geometry;
+      fills.geometry = fresh;
+      old.dispose();
       // WebGPU cannot make a buffer of 0 bytes: an empty fill index threw in
       // `setIndexBuffer` and dropped the whole frame. Not drawn until a cut
       // gives it triangles.

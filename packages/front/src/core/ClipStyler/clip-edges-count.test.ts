@@ -10,12 +10,15 @@ import { ClipStyler } from "./index";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const setupWith = (segments: number) => {
+  const cut = { segments };
   // `index` counts the edge vertices the section filled (two per segment) in a larger, fixed buffer.
-  const buffer = new Float32Array(600);
-  for (let i = 0; i < segments * 6; i++) buffer[i] = i + 1;
   const model = {
     getCoordinationMatrix: async () => new THREE.Matrix4(),
-    getSection: async () => ({ buffer, index: segments * 2, fillsIndices: [] }),
+    getSection: async () => {
+      const buffer = new Float32Array(600);
+      for (let i = 0; i < cut.segments * 6; i++) buffer[i] = i + 1;
+      return { buffer, index: cut.segments * 2, fillsIndices: cut.segments ? [0, 1, 2] : [] };
+    },
   };
   const fragments = {
     list: new FRAGS.DataMap<string, any>(),
@@ -44,7 +47,15 @@ const setupWith = (segments: number) => {
     scene: { three: scene },
   } as any;
   const edges = styler.create(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), { id: "e", items: { all: { style: "s" } } });
-  return { edges, scene };
+  return { edges, scene, cut };
+};
+
+const fillGeometries = (root: THREE.Object3D) => {
+  const found: any[] = [];
+  root.traverse((object: any) => {
+    if (object.isMesh && !object.geometry?.attributes?.instanceStart && object.geometry) found.push(object.geometry);
+  });
+  return found;
 };
 
 const edgeGeometries = (root: THREE.Object3D) => {
@@ -65,6 +76,43 @@ describe("ClipEdges edge lines count (#874 follow-up)", () => {
     for (const geometry of geometries) {
       expect(Number.isFinite(geometry.instanceCount)).toBe(true);
       expect(geometry.instanceCount).toBe(2);
+    }
+  });
+});
+
+describe("ClipEdges geometry per cut (#874, no GPU buffer leak)", () => {
+  it("gives each cut a new geometry and disposes the one it replaces", async () => {
+    const { edges, cut } = setupWith(2);
+    await edges.update();
+    await tick();
+    const [firstEdges] = edgeGeometries(edges.three);
+    const [firstFills] = fillGeometries(edges.three);
+    const disposed: string[] = [];
+    firstEdges.addEventListener("dispose", () => disposed.push("edges"));
+    firstFills.addEventListener("dispose", () => disposed.push("fills"));
+
+    cut.segments = 3;
+    await edges.update();
+    await tick();
+    const [secondEdges] = edgeGeometries(edges.three);
+    const [secondFills] = fillGeometries(edges.three);
+    expect(secondEdges).not.toBe(firstEdges);
+    expect(secondFills).not.toBe(firstFills);
+    expect(disposed.sort()).toEqual(["edges", "fills"]);
+    expect(secondEdges.instanceCount).toBe(3);
+    // Only the vertices the cut filled are kept, not the whole scratch buffer.
+    expect(secondFills.attributes.position.count).toBe(6);
+  });
+
+  it("an empty cut draws no segments", async () => {
+    const { edges, cut } = setupWith(2);
+    await edges.update();
+    await tick();
+    cut.segments = 0;
+    await edges.update();
+    await tick();
+    for (const geometry of edgeGeometries(edges.three)) {
+      expect(geometry.instanceCount).toBe(0);
     }
   });
 });
