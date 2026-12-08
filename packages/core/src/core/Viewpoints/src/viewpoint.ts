@@ -711,16 +711,21 @@ export class Viewpoint {
       const width = Math.max(1, Math.floor(size.x));
       const height = Math.max(1, Math.floor(size.y));
       const target = new THREE.RenderTarget(width, height);
-      const previous = three.getRenderTarget();
-      try {
-        three.setRenderTarget(target);
-        three.render(world.scene.three, world.camera.three);
-      } finally {
-        three.setRenderTarget(previous);
+      // The renderer's own picture where it can draw it into a target (postproduction included, already in the
+      // output colour space); otherwise the scene alone, in linear colour.
+      const drawn = (world.renderer as { renderToTarget?: (t: THREE.RenderTarget) => boolean }).renderToTarget?.(target) === true;
+      if (!drawn) {
+        const previous = three.getRenderTarget();
+        try {
+          three.setRenderTarget(target);
+          three.render(world.scene.three, world.camera.three);
+        } finally {
+          three.setRenderTarget(previous);
+        }
       }
       const pixels = await three.readRenderTargetPixelsAsync(target, 0, 0, width, height);
       target.dispose();
-      const png = await encodeSnapshotPng(pixels, width, height);
+      const png = await encodeSnapshotPng(pixels, width, height, !drawn);
       if (png) manager.snapshots.set(this.guid, png);
     } catch {
       // No snapshot rather than a failed viewpoint update.
@@ -1232,13 +1237,13 @@ const LINEAR_TO_SRGB = (() => {
  * PNG bytes of WebGPU render target pixels (RGBA, top row first, linear colour), or null where no 2D canvas
  * is available to encode them.
  */
-export async function encodeSnapshotPng(pixels: ArrayLike<number>, width: number, height: number) {
+export async function encodeSnapshotPng(pixels: ArrayLike<number>, width: number, height: number, linear = true) {
   if (typeof OffscreenCanvas === "undefined") return null;
   const rgba = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = LINEAR_TO_SRGB[pixels[i]];
-    rgba[i + 1] = LINEAR_TO_SRGB[pixels[i + 1]];
-    rgba[i + 2] = LINEAR_TO_SRGB[pixels[i + 2]];
+    rgba[i] = linear ? LINEAR_TO_SRGB[pixels[i]] : pixels[i];
+    rgba[i + 1] = linear ? LINEAR_TO_SRGB[pixels[i + 1]] : pixels[i + 1];
+    rgba[i + 2] = linear ? LINEAR_TO_SRGB[pixels[i + 2]] : pixels[i + 2];
     rgba[i + 3] = pixels[i + 3];
   }
   const canvas = new OffscreenCanvas(width, height);

@@ -135,6 +135,33 @@ describe("Viewpoint snapshots (#858)", () => {
       expect(target).toBe(null);
     }
   });
+
+  // The renderer's own picture (postproduction included) where it can draw it into the target.
+  it("under WebGPU, takes the renderer's own picture when it can draw into the target", async () => {
+    const calls: string[] = [];
+    const three = {
+      isWebGPURenderer: true,
+      domElement: { toBlob: () => calls.push("canvas read") },
+      getDrawingBufferSize: (v: THREE.Vector2) => v.set(4, 2),
+      getRenderTarget: () => null,
+      setRenderTarget: () => calls.push("set target"),
+      render: vi.fn(() => calls.push("scene render")),
+      readRenderTargetPixelsAsync: vi.fn(async () => { calls.push("read pixels"); return new Uint8Array(4 * 2 * 4); }),
+    };
+    let drawsInto: unknown = null;
+    const renderer = { three, update: vi.fn(), renderToTarget: vi.fn((t: unknown) => { drawsInto = t; calls.push("renderer picture"); return true; }) };
+    const world = { scene: { three: {} }, camera: { three: {} }, renderer } as any;
+    const viewpoint = viewpoints.create();
+    viewpoint.world = world;
+    expect(await viewpoint.takeSnapshot()).toBe(true);
+    expect(calls).toEqual(["renderer picture", "read pixels"]);
+    expect(drawsInto).toBeInstanceOf(THREE.RenderTarget);
+    // It can't (not ready yet): the scene alone, as before.
+    calls.length = 0;
+    renderer.renderToTarget.mockImplementation(() => false);
+    await viewpoint.takeSnapshot();
+    expect(calls).toEqual(["set target", "scene render", "set target", "read pixels"]);
+  });
 });
 
 describe("Viewpoint position and the base coordination matrix (#862)", () => {

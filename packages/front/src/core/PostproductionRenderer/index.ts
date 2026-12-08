@@ -867,6 +867,24 @@ export class PostproductionRenderer extends RendererWith2D {
     }
   }
 
+  /**
+   * WebGPU only: draws the current picture, postproduction included, into `target` instead of the canvas, which a
+   * WebGPU renderer cannot read back. What viewpoint snapshots use. False when it can't (WebGL, not initialized yet,
+   * no world): the caller then draws the scene itself.
+   */
+  renderToTarget(target: THREE.RenderTarget): boolean {
+    if (this.api !== "webgpu" || !this._webgpuInitialized || !this.currentWorld) return false;
+    const previous = this.three.getRenderTarget();
+    // (A WebGPU renderer takes a generic RenderTarget; the field is typed as the WebGL one.)
+    (this.three as unknown as { setRenderTarget: (t: THREE.RenderTarget | null) => void }).setRenderTarget(target);
+    try {
+      this._drawWebGPU(performance.now());
+    } finally {
+      this.three.setRenderTarget(previous);
+    }
+    return true;
+  }
+
   private _drawWebGPU(now: number) {
     if (!this.currentWorld) return;
     const scene = this.currentWorld.scene.three;
