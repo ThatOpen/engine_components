@@ -148,14 +148,19 @@ const renderedTargets = (renderer: ReturnType<typeof createRenderer>) =>
 const readAttachments = (renderer: ReturnType<typeof createRenderer>) =>
   renderer.readRenderTargetPixels.mock.calls.map((call) => call[7]);
 
+/** The material `object` draws its first slot with. */
+const drawnMaterial = (object: THREE.Object3D) => {
+  const own = (object as THREE.Mesh).material;
+  return (Array.isArray(own) ? own[0] : own) as THREE.ShaderMaterial;
+};
+
 /**
  * What three does with the pick render, reduced to what the picker relies
- * on: skip invisible subtrees and run the override material's
- * `onBeforeRender` before drawing each object. Returns the model byte each
+ * on: skip invisible subtrees and run the material each object is drawn
+ * with's `onBeforeRender` before drawing it. Returns the model byte each
  * drawn object was drawn with.
  */
 const drawScene = (scene: THREE.Scene, camera: THREE.Camera) => {
-  const material = scene.overrideMaterial as THREE.ShaderMaterial;
   const draws = new Map<THREE.Object3D, number>();
   const visit = (object: THREE.Object3D) => {
     if (!object.visible) return;
@@ -168,6 +173,7 @@ const drawScene = (scene: THREE.Scene, camera: THREE.Camera) => {
       drawable.isPoints ||
       drawable.isSprite
     ) {
+      const material = drawnMaterial(object);
       material.onBeforeRender(
         null as unknown as THREE.WebGLRenderer,
         scene,
@@ -604,9 +610,14 @@ describe("FastModelPicker pick render", () => {
   });
 
   it("leaves the scene and renderer as found, even when rendering throws", async () => {
-    const { picker, position, renderer, scene } = context;
+    const { model, picker, position, renderer, scene } = context;
+    const [shell] = model.object.children as THREE.Mesh[];
+    const shellMaterial = shell.material;
     const background = new THREE.Color(0xffffff);
     scene.background = background;
+    // An app's own scene-wide override would win over the pick materials.
+    const appOverride = new THREE.MeshBasicMaterial();
+    scene.overrideMaterial = appOverride;
     const helper = new THREE.Mesh(new THREE.BoxGeometry());
     scene.add(helper);
     // The app asked for a shadow refresh on its next frame.
@@ -616,7 +627,8 @@ describe("FastModelPicker pick render", () => {
     renderer.render.mockImplementation((renderedScene) => {
       during = {
         background: renderedScene.background,
-        overrideMaterial: renderedScene.overrideMaterial !== null,
+        overrideMaterial: renderedScene.overrideMaterial,
+        shellDrawnWithPick: drawnMaterial(shell) instanceof THREE.ShaderMaterial,
         shadowMap: { ...renderer.shadowMap },
         helperVisible: helper.visible,
       };
@@ -627,12 +639,14 @@ describe("FastModelPicker pick render", () => {
 
     expect(during).toEqual({
       background: null,
-      overrideMaterial: true,
+      overrideMaterial: null,
+      shellDrawnWithPick: true,
       shadowMap: { autoUpdate: false, needsUpdate: false },
       helperVisible: false,
     });
     expect(scene.background).toBe(background);
-    expect(scene.overrideMaterial).toBeNull();
+    expect(scene.overrideMaterial).toBe(appOverride);
+    expect(shell.material).toBe(shellMaterial);
     expect(renderer.shadowMap).toEqual({ autoUpdate: true, needsUpdate: true });
     expect(helper.visible).toBe(true);
     expect(renderer.getRenderTarget()).toBeNull();
@@ -950,22 +964,24 @@ describe("FastModelPicker model bytes", () => {
     expect(Math.max(...draws.values())).toBe(FastModelPicker.MAX_MODELS);
   });
 
-  it("forces `allowOverride` on for the render, and restores it", async () => {
+  it("draws a shell whose material refuses overrides with the pick material too", async () => {
     const { model, picker, position, renderer } = context;
     const [shell] = model.object.children as THREE.Mesh[];
     const [material] = shell.material as THREE.Material[];
-    // Three skips the override material for these, which would draw the shell
-    // with its own shader into the pick outputs.
+    // Three skips a scene override for these; the pick swaps materials per
+    // mesh, so the shell is still drawn with the pick shader.
     material.allowOverride = false;
 
-    let duringRender: boolean | undefined;
+    let duringRender: THREE.Material | undefined;
     renderer.render.mockImplementation(() => {
-      duringRender = material.allowOverride;
+      duringRender = drawnMaterial(shell);
     });
 
     expect(await picker.getModelAt(position)).toBe(MODEL_ID);
-    expect(duringRender).toBe(true);
+    expect(duringRender).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(duringRender).not.toBe(material);
     expect(material.allowOverride).toBe(false);
+    expect((shell.material as THREE.Material[])[0]).toBe(material);
   });
 
   it("picks at the last known mouse position when given none", async () => {
@@ -1058,7 +1074,8 @@ describe("FastModelPicker render state", () => {
   });
 
   it("clips by the renderer's local planes, so picks match what is on screen", async () => {
-    const { picker, position, renderer, world } = context;
+    const { model, picker, position, renderer, world } = context;
+    const [shell] = model.object.children;
     const global = new THREE.Plane(new THREE.Vector3(0, 1, 0), 2);
     const local = new THREE.Plane(new THREE.Vector3(1, 0, 0), -1);
 
@@ -1069,8 +1086,8 @@ describe("FastModelPicker render state", () => {
       local: THREE.Plane[];
       clipping: boolean;
     }[] = [];
-    renderer.render.mockImplementation((renderedScene) => {
-      const material = renderedScene.overrideMaterial as THREE.ShaderMaterial;
+    renderer.render.mockImplementation(() => {
+      const material = drawnMaterial(shell);
       drawnWith.push({
         global: [...renderer.clippingPlanes],
         local: [...(material.clippingPlanes ?? [])],
@@ -1103,14 +1120,15 @@ describe("FastModelPicker render state", () => {
   });
 
   it("draws anything it did not register with the void byte", async () => {
-    const { picker, position, renderer } = context;
+    const { model, picker, position, renderer } = context;
+    const [shell] = model.object.children;
     // Nothing should reach the shader without a byte, but if it does it has to
     // decode as empty space rather than as some other model.
     const stray = new THREE.Mesh(new THREE.BoxGeometry());
 
     let byte: number | undefined;
     renderer.render.mockImplementation((renderedScene, camera) => {
-      const material = renderedScene.overrideMaterial as THREE.ShaderMaterial;
+      const material = drawnMaterial(shell);
       material.onBeforeRender(
         null as unknown as THREE.WebGLRenderer,
         renderedScene,
@@ -1136,6 +1154,97 @@ describe("FastModelPicker render state", () => {
     picker.setDebugMode(true);
     world.renderer = undefined as unknown as typeof world.renderer;
     expect(await picker.getModelAt(position)).toBeNull();
+  });
+});
+
+// #879: the pick sees what the colour pass draws, the faces it culls and the coplanar face its polygon offset pushes
+// forward. Each shell is drawn with a pick material on the faces and polygon offset of its own material, swapped in
+// per mesh, never one material mutated draw after draw.
+describe("FastModelPicker faces and polygon offset per shell (#879)", () => {
+  let context: ReturnType<typeof setup>;
+
+  beforeEach(() => {
+    context = setup();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    context?.dispose();
+  });
+
+  const describeDrawn = (shell: THREE.Mesh) => {
+    const material = drawnMaterial(shell);
+    return {
+      pick: material instanceof THREE.ShaderMaterial,
+      side: material.side,
+      offset: [
+        material.polygonOffset,
+        material.polygonOffsetFactor,
+        material.polygonOffsetUnits,
+      ],
+    };
+  };
+
+  it("draws each shell on the faces and polygon offset of its own material, and gives it back", async () => {
+    const { model, picker, position, renderer } = context;
+    const [front] = model.object.children as THREE.Mesh[];
+    Object.assign((front.material as THREE.Material[])[0], {
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 2,
+    });
+    const both = createShell();
+    (both.material as THREE.Material[])[0].side = THREE.DoubleSide;
+    model.object.add(both);
+    const own = [front.material, both.material];
+
+    let during: unknown;
+    let sameMaterial = true;
+    renderer.render.mockImplementation(() => {
+      during = [describeDrawn(front), describeDrawn(both)];
+      sameMaterial = drawnMaterial(front) === drawnMaterial(both);
+    });
+    await picker.getFullPick(position);
+
+    expect(during).toEqual([
+      { pick: true, side: THREE.FrontSide, offset: [true, 1, 2] },
+      { pick: true, side: THREE.DoubleSide, offset: [false, 0, 0] },
+    ]);
+    // Both are drawn in the same render: two materials, not one rewritten per draw.
+    expect(sameMaterial).toBe(false);
+    expect([front.material, both.material]).toEqual(own);
+    expect(front.material).toBe(own[0]);
+  });
+
+  it("reuses the same pick materials from one pick to the next", async () => {
+    const { model, picker, position, renderer } = context;
+    const [shell] = model.object.children as THREE.Mesh[];
+    const seen: THREE.Material[] = [];
+    renderer.render.mockImplementation(() => {
+      seen.push(drawnMaterial(shell));
+    });
+    await picker.getModelAt(position);
+    await picker.getModelAt(position);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+  });
+
+  it("keeps the slots three skips (hidden items) skipped", async () => {
+    const { model, picker, position, renderer } = context;
+    const [shell] = model.object.children as THREE.Mesh[];
+    const hidden = new THREE.MeshBasicMaterial({ visible: false });
+    shell.material = [(shell.material as THREE.Material[])[0], hidden];
+
+    let slots: THREE.Material[] = [];
+    renderer.render.mockImplementation(() => {
+      slots = [...(shell.material as THREE.Material[])];
+    });
+    await picker.getModelAt(position);
+
+    expect(slots).toHaveLength(2);
+    expect(slots[0]).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(slots[1]).toBe(hidden);
   });
 });
 

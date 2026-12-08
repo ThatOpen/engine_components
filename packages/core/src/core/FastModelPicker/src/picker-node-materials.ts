@@ -47,8 +47,8 @@ function tsl() {
 function newBase(): any {
   const material = new threeWebGPU.NodeMaterial();
   material.side = THREE.DoubleSide;
-  // Never blended: as a scene override, three copies each mesh's `transparent` onto it, and a pick output blended
-  // over the cleared target loses its alpha channel. The depth output's alpha is the depth itself, tiny with a
+  // Never blended, whatever `transparent` says: a pick output blended over the cleared target loses its alpha
+  // channel. The depth output's alpha is the depth itself, tiny with a
   // reversed depth buffer, so every depth pick read back 0 and castRay returned null almost everywhere.
   material.blending = THREE.NoBlending;
   return material;
@@ -144,17 +144,4 @@ export function newNormalNodeMaterial(): THREE.ShaderMaterial {
   })();
   material.uniforms = {};
   return material as THREE.ShaderMaterial;
-}
-
-/**
- * Gives a pick material the faces and polygon offset of the material the mesh is drawn with (#879): the pick then sees
- * what the colour pass draws, not the back faces it culls nor the coplanar face its polygon offset hides. The WebGPU
- * twin of the GLSL pick material's `onBeforeRender`; called from each mesh's `onBeforeRender` during the pick render,
- * which three runs with the mesh's own material before it swaps in `scene.overrideMaterial`.
- */
-export function matchDrawnMaterial(pick: THREE.Material, drawn: THREE.Material | undefined) {
-  pick.side = drawn?.side ?? THREE.FrontSide;
-  pick.polygonOffset = !!drawn?.polygonOffset;
-  pick.polygonOffsetFactor = drawn?.polygonOffsetFactor ?? 0;
-  pick.polygonOffsetUnits = drawn?.polygonOffsetUnits ?? 0;
 }
