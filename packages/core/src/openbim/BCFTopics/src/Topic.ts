@@ -3,7 +3,7 @@ import { Components } from "../../../core/Components";
 import { Viewpoint, Viewpoints } from "../../../core/Viewpoints";
 import { Comment } from "./Comment";
 import { BCFTopics } from "..";
-import { BCFApiTopic, BCFTopic } from "./types";
+import { BCFApiTopic, BCFHeaderFile, BCFTopic } from "./types";
 import { getViewpointFileNames } from "./viewpoint-file-names";
 import { DataMap, DataSet } from "@thatopen/fragments";
 
@@ -50,8 +50,13 @@ export class Topic implements BCFTopic {
   modifiedDate?: Date;
   index?: number;
 
-  // Based on the BCF API documentation, the files associated with a topic are the models that should be loaded when displaying the topic's viewpoints.
-  // files: any
+  /**
+   * The model files this topic was raised on: the markup `Header`. Read by
+   * {@link BCFTopics.load} and written by {@link serialize} in the layout of
+   * the configured version. Empty by default, and then no `Header` is
+   * written.
+   */
+  files: BCFHeaderFile[] = [];
 
   private _type = Topic.default.type;
 
@@ -335,6 +340,39 @@ export class Topic implements BCFTopic {
     return references;
   }
 
+  private static withoutUndefined<T extends Record<string, any>>(data: T) {
+    for (const key of Object.keys(data)) {
+      if (data[key] === undefined) delete data[key];
+    }
+    return data;
+  }
+
+  /**
+   * The markup `Header`, or `undefined` when the topic has no files. 2.1
+   * lists `File` directly under `Header` with `isExternal`; 3.0 wraps them
+   * in `Files` and spells it `IsExternal`.
+   */
+  private createHeaderTag(version = this._managerVersion) {
+    if (this.files.length === 0) return undefined;
+    const isV3 = version === "3";
+    const File = this.files.map((file) => {
+      const date =
+        file.date && !Number.isNaN(file.date.getTime())
+          ? file.date.toISOString()
+          : undefined;
+      return Topic.withoutUndefined({
+        $IfcProject: file.ifcProject,
+        $IfcSpatialStructureElement: file.ifcSpatialStructureElement,
+        [isV3 ? "$IsExternal" : "$isExternal"]: file.isExternal,
+        // Filename, Date, Reference is the schema's sequence.
+        Filename: file.filename,
+        Date: date,
+        Reference: file.reference,
+      });
+    });
+    return isV3 ? { Files: { File } } : { File };
+  }
+
   toJSON() {
     const result: BCFApiTopic = {
       guid: this.guid,
@@ -385,6 +423,19 @@ export class Topic implements BCFTopic {
           document_guid: guid,
         });
       }
+    }
+
+    for (const file of this.files) {
+      if (!result.files) result.files = [];
+      result.files.push(
+        Topic.withoutUndefined({
+          ifc_project: file.ifcProject,
+          ifc_spatial_structure_element: file.ifcSpatialStructureElement,
+          filename: file.filename,
+          date: file.date?.toISOString(),
+          reference: file.reference,
+        }),
+      );
     }
 
     for (const [key, value] of Object.entries(result)) {
@@ -463,8 +514,11 @@ export class Topic implements BCFTopic {
         : undefined,
     };
 
+    // Header goes before Topic in the Markup sequence, and only when the
+    // topic has files, so topics without them serialize as before.
+    const header = this.createHeaderTag(version);
     const markup: Record<string, any> = {
-      Markup: { Topic: topic },
+      Markup: header ? { Header: header, Topic: topic } : { Topic: topic },
     };
 
     if (version === "2.1") {

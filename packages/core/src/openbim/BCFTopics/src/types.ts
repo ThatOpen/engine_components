@@ -19,6 +19,32 @@ export interface BCFTopic {
   assignedTo?: string;
   description?: string;
   stage?: string;
+  /** Model files the topic refers to: the markup `Header`. */
+  files?: BCFHeaderFile[];
+}
+
+/**
+ * One `File` of a markup `Header`: a model file the topic was raised on.
+ * Every field is optional, as in BCF-XML 2.1 and 3.0.
+ */
+export interface BCFHeaderFile {
+  /** GUID of the `IfcProject` in that file. */
+  ifcProject?: string;
+  /** GUID of the `IfcSpatialStructureElement` the topic is about. */
+  ifcSpatialStructureElement?: string;
+  /** Whether `reference` points outside the BCF archive. BCF's default is `true`. */
+  isExternal?: boolean;
+  filename?: string;
+  /** Date of the file. */
+  date?: Date;
+  /** Path or URL of the file. */
+  reference?: string;
+}
+
+/** The `Project` of a `project.bcfp`. */
+export interface BCFProject {
+  projectId: string;
+  name?: string;
 }
 
 export interface DocumentReference {
@@ -80,5 +106,12 @@ export interface BCFApiTopic {
     document_guid?: string;
     url?: string;
     description?: string;
+  }[];
+  files?: {
+    ifc_project?: string;
+    ifc_spatial_structure_element?: string;
+    filename?: string;
+    date?: string;
+    reference?: string;
   }[];
 }

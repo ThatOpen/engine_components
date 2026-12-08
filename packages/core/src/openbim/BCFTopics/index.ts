@@ -11,6 +11,8 @@ import {
 import {
   BCFTopic,
   BCFVersion,
+  BCFHeaderFile,
+  BCFProject,
   Topic,
   extensionsImporter,
   BCFTopicsConfigManager,
@@ -101,6 +103,14 @@ export class BCFTopics
     string,
     InternalDocumentReference | ExternalDocumentReference
   >();
+
+  /**
+   * The project the topics belong to: the `project.bcfp` of the archive.
+   * {@link load} sets it when the archive has one, and {@link export} writes
+   * it when it is set. `null` by default, and then no `project.bcfp` is
+   * written.
+   */
+  project: BCFProject | null = null;
 
   readonly onSetup = new Event();
   isSetup = false;
@@ -341,6 +351,10 @@ export class BCFTopics
       }
     }
 
+    if (this.project) {
+      zip.file("project.bcfp", this.serializeProject(this.project));
+    }
+
     // The spec requires this file to be named extensions.xml at the archive
     // root. Strict readers resolve it by name and won't find "bcf.extensions".
     zip.file("extensions.xml", this.serializeExtensions());
@@ -381,6 +395,75 @@ export class BCFTopics
     }
     const content = await zip.generateAsync({ type: "blob" });
     return content;
+  }
+
+  private serializeProject(project: BCFProject) {
+    const attribute = `ProjectId="${XML.escape(project.projectId)}"`;
+    const name = (value?: string) =>
+      value === undefined ? "" : `<Name>${XML.escape(value)}</Name>`;
+    if (this.config.version === "3") {
+      // 3.0 requires Name.
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<ProjectInfo>
+  <Project ${attribute}><Name>${XML.escape(project.name ?? "")}</Name></Project>
+</ProjectInfo>`;
+    }
+    // 2.1 requires ExtensionSchema; Name is optional.
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<ProjectExtension>
+  <Project ${attribute}>${name(project.name)}</Project>
+  <ExtensionSchema></ExtensionSchema>
+</ProjectExtension>`;
+  }
+
+  /** Reads a project.bcfp: 2.1 `ProjectExtension` or 3.0 `ProjectInfo`. */
+  private parseProject(xml: string): BCFProject | null {
+    const data = BCFTopics.xmlParser.parse(xml);
+    const project = (data.ProjectInfo ?? data.ProjectExtension)?.Project;
+    if (!project || project.ProjectId === undefined) return null;
+    const result: BCFProject = { projectId: String(project.ProjectId) };
+    if (project.Name !== undefined && project.Name !== "") {
+      result.name = String(project.Name);
+    }
+    return result;
+  }
+
+  /**
+   * Reads the markup `Header`. Both layouts are accepted whatever the
+   * version: 2.1 `Header/File` with `isExternal`, 3.0 `Header/Files/File`
+   * with `IsExternal`.
+   */
+  private getMarkupHeaderFiles(markup: any) {
+    const header = markup.Header;
+    if (!header || typeof header !== "object") return [];
+    let data = header.Files?.File ?? header.File;
+    if (data === undefined) return [];
+    data = Array.isArray(data) ? data : [data];
+    const files: BCFHeaderFile[] = [];
+    for (const entry of data) {
+      const file: BCFHeaderFile = {};
+      files.push(file);
+      if (!entry || typeof entry !== "object") continue;
+      const text = (value: any) =>
+        value === undefined || value === "" ? undefined : String(value);
+      const ifcProject = text(entry.IfcProject);
+      if (ifcProject) file.ifcProject = ifcProject;
+      const element = text(entry.IfcSpatialStructureElement);
+      if (element) file.ifcSpatialStructureElement = element;
+      const isExternal = entry.IsExternal ?? entry.isExternal;
+      if (isExternal !== undefined) {
+        file.isExternal = isExternal === true || isExternal === "true";
+      }
+      const filename = text(entry.Filename);
+      if (filename) file.filename = filename;
+      const date = text(entry.Date);
+      if (date && !Number.isNaN(new Date(date).getTime())) {
+        file.date = new Date(date);
+      }
+      const reference = text(entry.Reference);
+      if (reference) file.reference = reference;
+    }
+    return files;
   }
 
   private serializeExtensions() {
@@ -550,6 +633,12 @@ export class BCFTopics
     if (updateExtensionsOnImport && extensionsFile) {
       const extensionsXML = await extensionsFile.async("string");
       extensionsImporter(this, extensionsXML);
+    }
+
+    const projectFile = files.find((file) => file.name === "project.bcfp");
+    if (projectFile) {
+      const project = this.parseProject(await projectFile.async("string"));
+      if (project) this.project = project;
     }
 
     // Viewpoints must be processed first as they don't care about the topic, but the topic and comments care about them
@@ -805,6 +894,7 @@ export class BCFTopics
       topic.stage = markupTopic.Stage;
       const labels = this.getMarkupLabels(markup, version);
       for (const label of labels) topic.labels.add(label);
+      topic.files = this.getMarkupHeaderFiles(markup);
 
       // Comments
       const comments = this.getMarkupComments(markup, version);
