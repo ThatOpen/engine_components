@@ -393,8 +393,9 @@ export class ClipEdges implements OBC.Disposable {
       // segments per model and style however few edges the cut had (#874). An empty cut keeps the old
       // buffer and draws none of it (a buffer of 0 bytes cannot be made on WebGPU).
       if (index > 0) {
+        // (`setPositions` sets `instanceCount` to the segments it holds. Not Infinity: WebGL clamps it, but WebGPU
+        // passes it to drawIndexed as is and draws nothing.)
         edges.geometry.setPositions(buffer.subarray(0, index * 3));
-        edges.geometry.instanceCount = Infinity; // (as many as the new positions hold)
       } else {
         edges.geometry.instanceCount = 0;
       }
