@@ -310,8 +310,32 @@ document.body.append(paperWrapper);
 // Black crosshair SVG cursor used in edit mode.
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Cline x1='10' y1='0' x2='10' y2='8' stroke='black' stroke-width='1.5'/%3E%3Cline x1='10' y1='12' x2='10' y2='20' stroke='black' stroke-width='1.5'/%3E%3Cline x1='0' y1='10' x2='8' y2='10' stroke='black' stroke-width='1.5'/%3E%3Cline x1='12' y1='10' x2='20' y2='10' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 10 10, crosshair`;
 
+// The paper canvas uses the same GPU API as the 3D view: WebGPU when the
+// world renderer was built with `mode: "webgpu"`, WebGL otherwise.
+const paperUsesWebGPU = world.renderer.api === "webgpu";
+
 // alpha:true so transparent areas of the canvas let the CSS grid show through.
-const paperRenderer = new THREE.WebGLRenderer({ canvas: paperCanvas, antialias: true, alpha: true });
+let paperRenderer: THREE.WebGLRenderer;
+if (paperUsesWebGPU) {
+  // WebGPURenderer only exists when `three` resolves to three/webgpu, so it
+  // is read by name instead of as `THREE.WebGPURenderer`.
+  const threeNamespace: Record<string, any> = Object(THREE);
+  const WebGPURenderer = threeNamespace["WebGPURenderer"];
+  paperRenderer = new WebGPURenderer({ canvas: paperCanvas, antialias: true, alpha: true });
+  await (paperRenderer as any).init();
+} else {
+  paperRenderer = new THREE.WebGLRenderer({ canvas: paperCanvas, antialias: true, alpha: true });
+}
+
+// WebGPU clears the whole canvas even with a scissor, so there each viewport's
+// white background is a quad drawn into its region instead of a clear.
+const paperFill = new THREE.Scene();
+paperFill.add(new THREE.Mesh(
+  new THREE.PlaneGeometry(2, 2),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false }),
+));
+const paperFillCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
+paperFillCamera.position.z = 1;
 
 // Pixel-space bounds of each viewport in the paper canvas (CSS pixels, updated every render).
 const paperRegions = new Map<OBC.DrawingViewport, { x: number; y: number; w: number; h: number }>();
@@ -367,9 +391,17 @@ function renderPaperSpace() {
     const hd = Math.round(h * dpr);
     const xd = Math.round(xOffset * dpr);
 
-    paperRenderer.setViewport(xd, H - padD - hd, wd, hd);
-    paperRenderer.setScissor(xd, H - padD - hd, wd, hd);
-    paperRenderer.clear();
+    if (paperUsesWebGPU) {
+      // WebGPU counts y from the top of the canvas and takes CSS pixels
+      // (it applies the pixel ratio itself).
+      paperRenderer.setViewport(xOffset, PAPER_PAD, w, h);
+      paperRenderer.setScissor(xOffset, PAPER_PAD, w, h);
+      paperRenderer.render(paperFill, paperFillCamera);
+    } else {
+      paperRenderer.setViewport(xd, H - padD - hd, wd, hd);
+      paperRenderer.setScissor(xd, H - padD - hd, wd, hd);
+      paperRenderer.clear();
+    }
     paperRenderer.render(world.scene.three, viewport.camera);
 
     paperRegions.set(viewport, { x: xOffset, y: PAPER_PAD, w, h });
