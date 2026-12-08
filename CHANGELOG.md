@@ -9,7 +9,7 @@
 - ClipEdges / ClipStyler: `update()` resolves once sections are computed (#873), `dispose()` fires `onDisposed` (#876), removed models drop their sections (#877), linked sections follow their plane's enabled state (#878), only used segments are drawn (#874).
 - SimplePlane helper stays aligned and keeps its own vector copies (#885).
 - Mouse tracks pointerdown, so taps read their own position (#882).
-- FastModelPicker picks what is drawn: side and polygon offset of each mesh's own material (#879).
+- FastModelPicker picks what is drawn, on WebGL and WebGPU: side and polygon offset of each mesh's own material (#879).
 - FastModelPicker on WebGPU: picking and snapping work again (the pick materials are never blended).
 - FastModelPicker: axis-aligned normals decode exactly, so a clipping plane made on a flat face is no longer tilted by ~0.2 degrees.
 - Viewpoints: field of view and orthographic height restored (#850), position honours the base coordination matrix (#862), real camera up vector (#861), clipping planes kept and BCF-XML planes read (#863).
