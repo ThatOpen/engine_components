@@ -622,7 +622,8 @@ export class Viewpoint {
       this._exactProjection = true;
 
       if (takeSnapshot) {
-        this.captureSnapshot(resolve);
+        // (A picture that cannot be taken loses only the picture: the camera is kept.)
+        this.captureSnapshot(resolve, true);
       } else {
         this.notifyUpdate();
         resolve(true);
@@ -645,7 +646,7 @@ export class Viewpoint {
         throw new Error("Viewpoint: the world needs to have a renderer!");
       }
 
-      this.captureSnapshot(resolve);
+      this.captureSnapshot(resolve, false);
     });
   }
 
@@ -654,18 +655,20 @@ export class Viewpoint {
    * By default the scene is rendered directly, as before. With
    * `Viewpoints.config.snapshotWithRendererUpdate`, it goes through the
    * renderer's own `update()`, so postproduction is in the image too.
+   * Under WebGPU, see {@link captureWebGPU}. `noPicture` is what `resolve`
+   * gets when no picture should be taken at all.
    */
-  private captureSnapshot(resolve: (value: boolean) => void) {
+  private captureSnapshot(
+    resolve: (value: boolean) => void,
+    noPicture: boolean,
+  ) {
     const world = this.world!;
     const renderer = world.renderer!;
     const manager = this._components.get(Viewpoints);
     const canvas = renderer.three.domElement;
 
-    // A WebGPU canvas reads back empty (toBlob, toDataURL and drawImage all gave a blank image, render or no
-    // render in the same task): the scene is drawn into a render target and its pixels read instead. The
-    // postproduction passes are not in it, only the scene.
     if ((renderer.three as { isWebGPURenderer?: boolean }).isWebGPURenderer) {
-      this.captureFromRenderTarget(resolve);
+      this.captureWebGPU(resolve, noPicture);
       return;
     }
 
@@ -702,26 +705,43 @@ export class Viewpoint {
     read();
   }
 
-  private async captureFromRenderTarget(resolve: (value: boolean) => void) {
+  /**
+   * The WebGPU snapshot, as the beta takes it. A WebGPU canvas read after the
+   * frame that drew it reads back blank, so:
+   * 1. The frame already drawn, where the renderer gives it (a `screenshot()`
+   *    of the frame as shown, postproduction and all): nothing is drawn again.
+   *    A lost device, or no frame drawn in time, gives no picture and no other
+   *    way is tried: a second render of the whole scene on a GPU that cannot
+   *    keep up is what loses the device.
+   * 2. Otherwise the scene drawn into a render target and read back
+   *    asynchronously, never waited for longer than {@link READ_BACK_MS}. The
+   *    postproduction passes are not in it, only the scene.
+   */
+  private async captureWebGPU(
+    resolve: (value: boolean) => void,
+    noPicture: boolean,
+  ) {
     const world = this.world!;
-    const three = world.renderer!.three as any;
+    const renderer = world.renderer!;
     const manager = this._components.get(Viewpoints);
+    const shown = await pictureAsShown(renderer);
+    if (shown === NO_PICTURE) {
+      console.warn(
+        "Viewpoint: no picture taken (the GPU drew no frame in time, or its device was lost)",
+      );
+      this.notifyUpdate();
+      resolve(noPicture);
+      return;
+    }
     try {
-      const size = three.getDrawingBufferSize(new THREE.Vector2());
-      const width = Math.max(1, Math.floor(size.x));
-      const height = Math.max(1, Math.floor(size.y));
-      const target = new THREE.RenderTarget(width, height);
-      const previous = three.getRenderTarget();
-      try {
-        three.setRenderTarget(target);
-        three.render(world.scene.three, world.camera.three);
-      } finally {
-        three.setRenderTarget(previous);
-      }
-      const pixels = await three.readRenderTargetPixelsAsync(target, 0, 0, width, height);
-      target.dispose();
-      const png = await encodeSnapshotPng(pixels, width, height);
-      if (png) manager.snapshots.set(this.guid, png);
+      const bytes = shown
+        ? new Uint8Array(await shown.arrayBuffer())
+        : await pictureFromRenderTarget(
+            renderer.three,
+            world.scene.three,
+            world.camera.three,
+          );
+      if (bytes) manager.snapshots.set(this.guid, bytes);
     } catch {
       // No snapshot rather than a failed viewpoint update.
     }
@@ -1214,6 +1234,91 @@ export class Viewpoint {
       </Components>
       ${cameraXML}
     </VisualizationInfo>`;
+  }
+}
+
+/** Said by {@link pictureAsShown} when no picture should be taken now, nor tried another way. */
+const NO_PICTURE = Symbol("no picture");
+
+/** The longest the frame as shown is waited for from the renderer ({@link pictureAsShown}). */
+const SHOWN_MS = 3000;
+
+/** The longest a picture's pixels are waited for from the GPU ({@link pictureFromRenderTarget}). */
+const READ_BACK_MS = 5000;
+
+/**
+ * The picture of the frame already drawn, as the beta takes it: where the
+ * renderer gives one (`screenshot()`), with nothing drawn again. Null where
+ * the renderer has none, or it fails for another reason: the next way.
+ * {@link NO_PICTURE} on a lost device (`deviceLost`), which draws nothing and
+ * reads nothing back, or when no frame was drawn in time.
+ */
+async function pictureAsShown(
+  renderer: unknown,
+): Promise<Blob | null | typeof NO_PICTURE> {
+  if ((renderer as { deviceLost?: boolean }).deviceLost) return NO_PICTURE;
+  const shot = (
+    renderer as {
+      screenshot?: (options: { type?: string; timeoutMs?: number }) => Promise<Blob>;
+    }
+  ).screenshot;
+  if (typeof shot !== "function") return null;
+  try {
+    return await shot.call(renderer, { type: "image/png", timeoutMs: SHOWN_MS });
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error);
+    if (/no frame was drawn in time/.test(message)) return NO_PICTURE;
+    return null;
+  }
+}
+
+/**
+ * PNG bytes of the scene drawn into a render target at the drawing buffer
+ * size and read back asynchronously, or null where they cannot be had (no 2D
+ * canvas to encode them, a read that never came back within
+ * {@link READ_BACK_MS}, on a device lost meanwhile).
+ */
+async function pictureFromRenderTarget(
+  renderer: any,
+  scene: THREE.Object3D,
+  camera: THREE.Camera,
+) {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const width = Math.max(1, Math.floor(size.x));
+  const height = Math.max(1, Math.floor(size.y));
+  const target = new THREE.RenderTarget(width, height);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
+    const data = await Promise.race([
+      renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), READ_BACK_MS);
+      }),
+    ]);
+    if (!data) return null;
+    const bytes: Uint8Array =
+      data instanceof Uint8Array ? data : new Uint8Array(data.buffer ?? data);
+    // Rows may come padded to the GPU's alignment.
+    const stride = Math.floor(bytes.length / height);
+    if (stride < width * 4) return null;
+    let pixels = bytes;
+    if (stride !== width * 4) {
+      pixels = new Uint8Array(width * height * 4);
+      for (let y = 0; y < height; y++) {
+        pixels.set(bytes.subarray(y * stride, y * stride + width * 4), y * width * 4);
+      }
+    }
+    return await encodeSnapshotPng(pixels, width, height);
+  } finally {
+    clearTimeout(timer);
+    target.dispose();
   }
 }
 

@@ -135,6 +135,85 @@ describe("Viewpoint snapshots (#858)", () => {
       expect(target).toBe(null);
     }
   });
+
+  /** A WebGPU world whose renderer records each way of taking the picture. */
+  const fakeWebGPUWorld = (extra: Record<string, unknown> = {}) => {
+    const calls: string[] = [];
+    const three = {
+      isWebGPURenderer: true,
+      domElement: { width: 4, height: 2, toBlob: () => calls.push("canvas read") },
+      getDrawingBufferSize: (v: THREE.Vector2) => v.set(4, 2),
+      getRenderTarget: () => null,
+      setRenderTarget: () => calls.push("set target"),
+      render: vi.fn(() => calls.push("render")),
+      readRenderTargetPixelsAsync: vi.fn(async () => {
+        calls.push("read pixels");
+        return new Uint8Array(4 * 2 * 4);
+      }),
+    };
+    const renderer = { three, update: vi.fn(), ...extra };
+    const world = { scene: { three: {} }, camera: { three: {} }, renderer } as any;
+    return { world, calls, three };
+  };
+
+  // As the beta: the picture of the frame already drawn, where the renderer gives it, without drawing the scene again.
+  it("under WebGPU, takes the frame already drawn when the renderer gives it, and draws nothing", async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+    const screenshot = vi.fn(async () => new Blob([bytes]));
+    const { world, calls } = fakeWebGPUWorld({ screenshot });
+    const viewpoint = viewpoints.create();
+    viewpoint.world = world;
+    expect(await viewpoint.takeSnapshot()).toBe(true);
+    expect(screenshot).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+    expect([...viewpoints.snapshots.get(viewpoint.guid)!]).toEqual([...bytes]);
+  });
+
+  it("under WebGPU, falls back to the render target when the renderer gives no frame for another reason", async () => {
+    const screenshot = vi.fn(async () => {
+      throw new Error("screenshot: the canvas gave no picture");
+    });
+    const { world, calls } = fakeWebGPUWorld({ screenshot });
+    const viewpoint = viewpoints.create();
+    viewpoint.world = world;
+    expect(await viewpoint.takeSnapshot()).toBe(true);
+    expect(calls).toEqual(["set target", "render", "set target", "read pixels"]);
+  });
+
+  // As the beta: a lost device, or one that drew no frame in time, gives no picture, and no other way is tried (a
+  // second render of the whole scene on a GPU that cannot keep up is what loses the device).
+  it("under WebGPU, takes no picture on a lost device or when no frame was drawn in time, and keeps the viewpoint", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timedOut = vi.fn(async () => {
+      throw new Error("screenshot: no frame was drawn in time");
+    });
+    for (const extra of [{ deviceLost: true }, { screenshot: timedOut }]) {
+      const { world, calls } = fakeWebGPUWorld(extra);
+      const viewpoint = viewpoints.create();
+      viewpoint.world = world;
+      expect(await viewpoint.takeSnapshot()).toBe(false);
+      expect(calls).toEqual([]);
+      expect(viewpoints.snapshots.has(viewpoint.guid)).toBe(false);
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  it("under WebGPU, does not wait forever for pixels that never come back", async () => {
+    vi.useFakeTimers();
+    try {
+      const { world, three } = fakeWebGPUWorld();
+      three.readRenderTargetPixelsAsync = vi.fn(() => new Promise<Uint8Array>(() => {}));
+      const viewpoint = viewpoints.create();
+      viewpoint.world = world;
+      const taken = viewpoint.takeSnapshot();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await taken).toBe(true);
+      expect(viewpoints.snapshots.has(viewpoint.guid)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Viewpoint position and the base coordination matrix (#862)", () => {
