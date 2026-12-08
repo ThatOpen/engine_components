@@ -1110,8 +1110,13 @@ export class Viewpoint {
 
     const snapshot = manager.snapshots.get(this.snapshot);
     if (snapshot) {
-      const str = snapshot.toString();
-      const base64Data = btoa(str);
+      // The image's base64, as the BCF API means it: `toString()` of the bytes gave «137,80,78,...», whose base64
+      // is no image. In chunks: one `fromCharCode(...bytes)` overflows the stack on a large snapshot.
+      let binary = "";
+      for (let i = 0; i < snapshot.length; i += 0x8000) {
+        binary += String.fromCharCode(...snapshot.subarray(i, i + 0x8000));
+      }
+      const base64Data = btoa(binary);
       const extension = manager.getSnapshotExtension(this.snapshot) as
         | "png"
         | "jpg";

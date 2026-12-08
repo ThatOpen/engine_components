@@ -384,6 +384,23 @@ describe("Viewpoint JSON format (#860, #862, #863)", () => {
     expect(json.perspective_camera).toEqual(legacyCamera);
   });
 
+  // `btoa(bytes.toString())` wrote the base64 of «137,80,78,...», which is no image. The base64 of the bytes, in both modes.
+  it("writes the snapshot as the base64 of its bytes, a large one too", () => {
+    const png = new Uint8Array(200_000);
+    png.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    for (let i = 8; i < png.length; i++) png[i] = (i * 31) % 256;
+    for (const bcf of [false, true]) {
+      viewpoints.config.bcfCompliantJSON = bcf;
+      const viewpoint = viewpoints.create({ perspective_camera: legacyCamera });
+      viewpoints.snapshots.set(viewpoint.snapshot, png);
+      const { snapshot } = viewpoint.toJSON();
+      expect(snapshot!.snapshot_type).toBe("png");
+      const decoded = Uint8Array.from(atob(snapshot!.snapshot_data), (c) => c.charCodeAt(0));
+      expect(decoded.length).toBe(png.length);
+      expect(decoded.every((byte, i) => byte === png[i])).toBe(true);
+    }
+  });
+
   it("reads unversioned JSON exactly as before", () => {
     const viewpoint = viewpoints.create({ perspective_camera: legacyCamera });
     expect(viewpoint.camera).toEqual(legacyCamera);
