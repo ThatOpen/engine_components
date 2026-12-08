@@ -5,11 +5,14 @@ import { loadSourceBundle } from "../../../tests/source-bundle";
 const OBC = await loadSourceBundle();
 
 describe("Viewpoint.go", () => {
-  it("rejects with a clear error when the viewpoint has no world", async () => {
+  // As the beta: `go()` says whether it went. Without a world there is nowhere to go, so `false`, not a throw (apps
+  // read the result, and a throw where 3.6.0 returned would be a breaking change in a patch).
+  it("resolves false when the viewpoint has no world", async () => {
     const components = new OBC.Components();
     const viewpoints = components.get(OBC.Viewpoints);
     expect(viewpoints.world).toBeNull();
     const viewpoint = viewpoints.create();
-    await expect(viewpoint.go()).rejects.toThrow(/no world/);
+    await expect(viewpoint.go()).resolves.toBe(false);
+    components.dispose();
   });
 });
