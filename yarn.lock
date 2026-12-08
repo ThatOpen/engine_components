@@ -900,15 +900,15 @@ __metadata:
   linkType: hard
 
 "@thatopen/ui@npm:~3.4.0, @thatopen/ui@npm:~3.4.17":
-  version: 3.4.17
-  resolution: "@thatopen/ui@npm:3.4.17"
+  version: 3.4.36
+  resolution: "@thatopen/ui@npm:3.4.36"
   dependencies:
     "@floating-ui/dom": 1.6.3
     chart.js: ^4.5.0
     chartjs-plugin-datalabels: ^2.2.0
     iconify-icon: 3.0.1
     lit: 3.3.1
-  checksum: 80e4d433546d78b45a2fb698e4c8a562b85786df50fe5238b8d149acef5c845645d076154822f88bbf768cb805e047e8b80ab327d65452cd3f717eea8843dc7f
+  checksum: 1020faf49817d6796926db319f0efd78f47bbf8bfe98a5358c1838a076c3bd1b66c41dc9b221796bcd11f4ccee491a5560bcecbbfeaee5fdf4a4437a20713c27
   languageName: node
   linkType: hard
 
