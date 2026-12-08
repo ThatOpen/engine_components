@@ -282,16 +282,28 @@ function decodePoint(pixel: Uint8Array, frame: PickFrame) {
  * Decodes the {@link PickOutput.normal} pixel into a unit world-space
  * normal, or `null` over empty space.
  */
-function decodeNormal(pixel: Uint8Array) {
+/** @internal Exported for tests. */
+export function decodeNormal(pixel: Uint8Array) {
   if (pixel[3] === 0) return null; // void pixel — nothing rendered here
   // No zero-length guard: the shader writes a unit normal, and byte
   // quantization can't land all three channels within 1/255 of the origin,
   // so the shortest vector this can decode is still well clear of zero.
   return new THREE.Vector3(
-    (pixel[0] / 255) * 2 - 1,
-    (pixel[1] / 255) * 2 - 1,
-    (pixel[2] / 255) * 2 - 1,
+    decodeNormalChannel(pixel[0]),
+    decodeNormalChannel(pixel[1]),
+    decodeNormalChannel(pixel[2]),
   ).normalize();
+}
+
+/**
+ * One channel of an encoded normal. A zero component is written as 0.5, which
+ * an 8-bit target can only store as 127 or 128; both decode to 0 here instead
+ * of +-1/255, so faces that are axis-aligned come back exactly axis-aligned
+ * (and a clipping plane made from them is not tilted by ~0.2 degrees).
+ */
+function decodeNormalChannel(value: number) {
+  if (value === 127 || value === 128) return 0;
+  return (value / 255) * 2 - 1;
 }
 
 async function itemIdToLocalId(
