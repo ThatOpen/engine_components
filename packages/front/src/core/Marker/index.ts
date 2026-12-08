@@ -128,6 +128,10 @@ export class Marker extends OBC.Component implements OBC.Disposable {
 
   private _worldEvents = new Map<string, () => void>();
 
+  // Worlds whose clusters must be rebuilt after merged markers were deleted.
+  // Rebuilt once per task, so deleting many markers in a row reclusters once.
+  private _pendingRecluster = new Set<OBC.World>();
+
   private _setupWorlds = new Set<string>();
 
   /**
@@ -215,12 +219,14 @@ export class Marker extends OBC.Component implements OBC.Disposable {
    *
    */
   delete(id: string) {
-    for (const [_worldID, markers] of this.list) {
+    for (const markers of this.list.values()) {
       const marker = markers.get(id);
-      if (marker) {
-        marker.label.dispose();
-      }
+      if (!marker) continue;
+
+      marker.label.dispose();
       markers.delete(id);
+
+      if (marker.merged) this.scheduleRecluster(marker.label.world);
     }
   }
 
@@ -311,10 +317,10 @@ export class Marker extends OBC.Component implements OBC.Disposable {
    */
   cluster(world: OBC.World) {
     if (!this.autoCluster) return;
-    this.resetMarkers();
 
     const markers = this.list.get(world.uuid);
     if (!markers) return;
+    this.resetMarkers(world);
 
     for (const [_id, marker] of markers) {
       if (!marker.merged && !marker.static) {
@@ -373,19 +379,31 @@ export class Marker extends OBC.Component implements OBC.Disposable {
     return this._worldEvents.get(world.uuid)!;
   }
 
-  private resetMarkers() {
-    for (const [_worldID, markers] of this.list) {
-      for (const [_id, marker] of markers) {
-        marker.merged = false;
+  private scheduleRecluster(world: OBC.World) {
+    if (this._pendingRecluster.has(world)) return;
+    this._pendingRecluster.add(world);
+    queueMicrotask(() => {
+      this._pendingRecluster.delete(world);
+      if (world.isDisposing) return;
+      if (this.autoCluster) {
+        this.cluster(world);
+      } else {
+        this.resetMarkers(world);
+        this.removeMergeMarkers(world);
       }
+    });
+  }
+
+  private resetMarkers(world: OBC.World) {
+    for (const marker of this.getWorldMarkerList(world).values()) {
+      marker.merged = false;
     }
 
     for (const cluster of this.clusterLabels) {
+      if (cluster.label.world.uuid !== world.uuid) continue;
       cluster.label.dispose();
+      this.clusterLabels.delete(cluster);
     }
-
-    this.clusterLabels.clear();
-    this._clusterKey = 0;
   }
 
   private removeMergeMarkers(world: OBC.World) {

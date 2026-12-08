@@ -15,11 +15,17 @@ export const getParameterValue = (property: any) => {
 
     if ("pattern" in restriction) {
       result.type = "pattern";
-      result.parameter = restriction.pattern.value;
+      const patternItem = Array.isArray(restriction.pattern)
+        ? restriction.pattern[0]
+        : restriction.pattern;
+      result.parameter = patternItem?.value;
     }
     if ("enumeration" in restriction) {
       result.type = "enumeration";
-      const enumeration = restriction.enumeration.map(
+      const enumItems = Array.isArray(restriction.enumeration)
+        ? restriction.enumeration
+        : [restriction.enumeration];
+      const enumeration = enumItems.map(
         ({ value }: { value: string }) => {
           if (restriction.base.includes("string")) return String(value);
           if (
