@@ -328,12 +328,29 @@ function createPointDepthMaterial(
  *
  * `potree-core` is an OPTIONAL PEER DEPENDENCY — it is loaded lazily inside
  * {@link load}, so apps that never load point clouds don't need it installed.
+ * Apps can also hand the module in themselves through {@link PointCloudLoader.potree}.
  */
 export class PointCloudLoader
   extends OBC.Component
   implements OBC.Disposable
 {
   static uuid = "a1e6c3d2-7f4b-4a91-9c2e-3d5f8b0a6e14" as const;
+
+  /**
+   * The `potree-core` module, provided by the app. Opt-in; `null` by default,
+   * and then {@link load} imports `potree-core` by itself, as it always has.
+   *
+   * Setting it means the loader never runs its own import, so the app decides
+   * how (and whether) `potree-core` gets into its bundle:
+   *
+   * ```ts
+   * PointCloudLoader.potree = await import("potree-core");
+   * ```
+   *
+   * Set it before the first {@link load}; the Potree instance is created then
+   * and shared by every cloud of a loader.
+   */
+  static potree: { Potree: new () => any } | null = null;
 
   /** {@link OBC.Disposable.onDisposed} */
   readonly onDisposed = new OBC.Event();
@@ -465,8 +482,8 @@ export class PointCloudLoader
     const metaName = src.metadata ?? "metadata.json";
     const rm = src.requestManager ?? defaultRequestManager(baseUrl);
 
-    // Lazy-load the optional peer dependency.
-    const { Potree } = await import("potree-core");
+    // The app's module if it provided one, else lazy-load the optional peer.
+    const { Potree } = PointCloudLoader.potree ?? (await import("potree-core"));
     if (!this._potree) this._potree = new Potree();
     this._potree.pointBudget = this.settings.pointBudget;
 
