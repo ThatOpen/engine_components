@@ -628,8 +628,8 @@ export class DeferredPipeline {
         {
           camera,
           depth: this.capture.target.depthTexture,
-          width: this.capture.target.depthTexture.image.width,
-          height: this.capture.target.depthTexture.image.height,
+          width: this.capture.target.depthTexture.image.width as number,
+          height: this.capture.target.depthTexture.image.height as number,
           reversed: (renderer.capabilities as { reversedDepthBuffer?: boolean }).reversedDepthBuffer === true,
         },
       );
