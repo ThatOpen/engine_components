@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { threeWebGPU } from "../../../utils/three-webgpu";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 
 /**
  * The distance renderer's depth-visualisation quad material for the WEBGPU
@@ -22,7 +22,7 @@ export function newDistanceNodeMaterial(
   near: number,
   far: number,
 ): THREE.ShaderMaterial {
-  const T = threeWebGPU.TSL;
+  const T = threeWebGPUExport("TSL");
   if (!T) {
     throw new Error(
       "distance-node-material: WebGPU only. The application must resolve " +
@@ -46,7 +46,8 @@ export function newDistanceNodeMaterial(
     tDepth: texture(placeholders.tDepth),
   };
 
-  const material = new threeWebGPU.NodeMaterial();
+  const NodeMaterial = threeWebGPUExport("NodeMaterial");
+  const material = new NodeMaterial();
   material.fragmentNode = Fn(() => {
     const d = uniforms.tDepth.x;
     const closeU = uniforms.cameraNear;

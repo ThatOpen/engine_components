@@ -2,11 +2,12 @@ import * as fs from "fs";
 import * as path from "path";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { threeWebGPU } from "./three-webgpu";
+import { isThreeWebGPUBuild, threeWebGPUExport } from "./three-webgpu";
 
 // Members only three's WebGPU build exports. A static `THREE.X` read of any of
 // them makes webpack and Turbopack refuse to build an app that resolves the
-// classic `three` (#847): they must be read through `threeWebGPU`.
+// classic `three` (#847): they must be read through `threeWebGPUExport`, the
+// same helper the fragments library uses.
 const WEBGPU_ONLY = [
   "TSL",
   "Node",
@@ -59,9 +60,13 @@ function withoutComments(code: string) {
   return code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
-describe("threeWebGPU", () => {
-  it("is the three namespace itself", () => {
-    expect(threeWebGPU).toBe(THREE);
+describe("threeWebGPUExport", () => {
+  it("reads the member off the three namespace, undefined under the WebGL build", () => {
+    for (const name of ["TSL", "NodeMaterial", "MeshBasicNodeMaterial", "WebGPURenderer"] as const) {
+      expect(threeWebGPUExport(name)).toBe((THREE as Record<string, unknown>)[name]);
+      expect(threeWebGPUExport(name)).toBeUndefined();
+    }
+    expect(isThreeWebGPUBuild()).toBe(false);
   });
 
   it("no source reads a WebGPU-only member statically off the three namespace", () => {

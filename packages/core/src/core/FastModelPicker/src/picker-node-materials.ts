@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { threeWebGPU } from "../../../utils/three-webgpu";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 
 /**
  * The picker's encoder materials for a WebGPU renderer: TSL twins of the
@@ -34,8 +34,8 @@ import { threeWebGPU } from "../../../utils/three-webgpu";
  */
 
 function tsl() {
-  const T = threeWebGPU.TSL;
-  if (!T || typeof threeWebGPU.NodeMaterial !== "function") {
+  const T = threeWebGPUExport("TSL");
+  if (!T || typeof threeWebGPUExport("NodeMaterial") !== "function") {
     throw new Error(
       "picker-node-materials: WebGPU only. The application must resolve " +
         '`three` to `three/webgpu` (see SimpleRenderer\'s `mode: "webgpu"`).',
@@ -45,7 +45,8 @@ function tsl() {
 }
 
 function newBase(): any {
-  const material = new threeWebGPU.NodeMaterial();
+  const NodeMaterial = threeWebGPUExport("NodeMaterial");
+  const material = new NodeMaterial();
   material.side = THREE.DoubleSide;
   // Never blended, whatever `transparent` says: a pick output blended over the cleared target loses its alpha
   // channel. The depth output's alpha is the depth itself, tiny with a

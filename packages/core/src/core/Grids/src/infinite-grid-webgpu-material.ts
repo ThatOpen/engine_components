@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { threeWebGPU } from "../../../utils/three-webgpu";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 
 /**
  * The infinite-grid material for the webgpu build, formula-for-formula from
@@ -32,7 +32,8 @@ export function newInfiniteGridWebgpuMaterial(
    */
   encodedOutput = true,
 ): THREE.Material {
-  const { TSL, MeshBasicNodeMaterial } = threeWebGPU;
+  const TSL = threeWebGPUExport("TSL");
+  const MeshBasicNodeMaterial = threeWebGPUExport("MeshBasicNodeMaterial");
   const {
     sRGBTransferEOTF,
     uniform,
