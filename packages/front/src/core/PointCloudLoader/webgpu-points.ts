@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { threeWebGPU } from "../../utils/three-webgpu";
+import { threeWebGPUExport } from "../../utils/three-webgpu";
 
 /**
  * The point material and its geometry, for the WebGPU build.
@@ -272,7 +272,7 @@ export function createWebgpuPointMaterial(
     return out;
   });
 
-  const material = new threeWebGPU.PointsNodeMaterial();
+  const material = new (threeWebGPUExport("PointsNodeMaterial"))();
   // Our own size arithmetic already carries the perspective factor; three's
   // attenuation would apply it a second time.
   material.sizeAttenuation = false;

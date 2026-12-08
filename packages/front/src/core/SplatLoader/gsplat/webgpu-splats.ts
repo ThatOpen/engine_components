@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { threeWebGPU } from "../../../utils/three-webgpu";
+import { threeWebGPUExport } from "../../../utils/three-webgpu";
 import { TEX_W } from "./shaders";
 
 /**
@@ -124,7 +124,7 @@ export function createWebgpuSplatMaterial(inputs: SplatMaterialInputs) {
 
   const aSlot = attribute("aSlot", "float");
 
-  const material = new threeWebGPU.NodeMaterial();
+  const material = new (threeWebGPUExport("NodeMaterial"))();
   material.name = "WebgpuSplatMaterial";
 
   material.vertexNode = Fn(() => {
