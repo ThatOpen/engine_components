@@ -17,10 +17,13 @@
 - Viewpoints: field of view and orthographic height restored (#850), position honours the base coordination matrix (#862), real camera up vector (#861), clipping planes kept and BCF-XML planes read (#863).
 - BCF export is well formed (escaping, `<Exceptions>`, header) and BCF 3.0 colours are read (#825, #826).
 - Clipper and Outliner teardown after the world is disposed no longer throws (#844, thanks zzoraemon043).
-- IDS: minOccurs/maxOccurs kept on load and export (#851, thanks Helen); applicable items fetched once per run (#866, thanks havs-mc); a single xs:enumeration and several xs:pattern load (#872, thanks 3adoshka).
+- IDS: the applicability minOccurs/maxOccurs are kept on load and export as `applicabilityMinOccurs` / `applicabilityMaxOccurs` (#851, thanks Helen); applicable items fetched once per run (#866, thanks havs-mc); a single xs:enumeration and several xs:pattern load (#872, thanks 3adoshka).
+- IDS: patterns match the whole value and every length limit applies (#816, thanks Helen); optional and prohibited cardinality applies to the property facet as a whole (#822, thanks Helen); new `IDSSpecification.verify()` gives the specification-level verdict (#852, thanks Helen).
+- Viewpoints: `go()` without a world returns `false` instead of doing nothing (#843, thanks Helen).
 - fast-xml-parser 5.12.1 (#868).
 
 #### Opt-in (defaults unchanged)
+- `IDSSpecifications.strictApplicability`: an element must match every applicability facet, as the IDS standard says (#814, thanks Helen).
 - `camera.orbitMaxDistance` / `orbitMinDistance` (#770), `renderer.updateFragmentsOnResize` (#791), `edgeProjector.exactThinMeshCheck` (#846), `viewpoints.config.bcfCompliantJSON` (#860), viewpoint snapshots through postproduction (#858), `bcfTopics.config.schemaCompliantExport` (#826).
 
 #### Behaviour notes
