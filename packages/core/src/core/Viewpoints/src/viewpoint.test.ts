@@ -110,6 +110,31 @@ describe("Viewpoint snapshots (#858)", () => {
     expect(renderer.three.render).not.toHaveBeenCalled();
     expect(calls).toEqual(["update", "read"]);
   });
+
+  // A WebGPU canvas reads back blank: the scene goes into a render target, whose pixels are read.
+  it("under WebGPU, renders into a render target and never reads the canvas", async () => {
+    const calls: string[] = [];
+    let target: unknown = null;
+    const three = {
+      isWebGPURenderer: true,
+      domElement: { toBlob: () => calls.push("canvas read") },
+      getDrawingBufferSize: (v: THREE.Vector2) => v.set(4, 2),
+      getRenderTarget: () => target,
+      setRenderTarget: (t: unknown) => { target = t; calls.push(t ? "to target" : "to canvas"); },
+      render: vi.fn(() => calls.push("render")),
+      readRenderTargetPixelsAsync: vi.fn(async () => { calls.push("read pixels"); return new Uint8Array(4 * 2 * 4); }),
+    };
+    const world = { scene: { three: {} }, camera: { three: {} }, renderer: { three, update: vi.fn() } } as any;
+    for (const optIn of [false, true]) {
+      calls.length = 0;
+      viewpoints.config.snapshotWithRendererUpdate = optIn;
+      const viewpoint = viewpoints.create();
+      viewpoint.world = world;
+      expect(await viewpoint.takeSnapshot()).toBe(true);
+      expect(calls).toEqual(["to target", "render", "to canvas", "read pixels"]);
+      expect(target).toBe(null);
+    }
+  });
 });
 
 describe("Viewpoint position and the base coordination matrix (#862)", () => {

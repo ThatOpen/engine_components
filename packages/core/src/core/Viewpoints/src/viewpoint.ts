@@ -661,6 +661,14 @@ export class Viewpoint {
     const manager = this._components.get(Viewpoints);
     const canvas = renderer.three.domElement;
 
+    // A WebGPU canvas reads back empty (toBlob, toDataURL and drawImage all gave a blank image, render or no
+    // render in the same task): the scene is drawn into a render target and its pixels read instead. The
+    // postproduction passes are not in it, only the scene.
+    if ((renderer.three as { isWebGPURenderer?: boolean }).isWebGPURenderer) {
+      this.captureFromRenderTarget(resolve);
+      return;
+    }
+
     const read = () => {
       canvas.toBlob(async (blob) => {
         if (blob) {
@@ -692,6 +700,33 @@ export class Viewpoint {
 
     renderer.three.render(world.scene.three, world.camera.three);
     read();
+  }
+
+  private async captureFromRenderTarget(resolve: (value: boolean) => void) {
+    const world = this.world!;
+    const three = world.renderer!.three as any;
+    const manager = this._components.get(Viewpoints);
+    try {
+      const size = three.getDrawingBufferSize(new THREE.Vector2());
+      const width = Math.max(1, Math.floor(size.x));
+      const height = Math.max(1, Math.floor(size.y));
+      const target = new THREE.RenderTarget(width, height);
+      const previous = three.getRenderTarget();
+      try {
+        three.setRenderTarget(target);
+        three.render(world.scene.three, world.camera.three);
+      } finally {
+        three.setRenderTarget(previous);
+      }
+      const pixels = await three.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+      target.dispose();
+      const png = await encodeSnapshotPng(pixels, width, height);
+      if (png) manager.snapshots.set(this.guid, png);
+    } catch {
+      // No snapshot rather than a failed viewpoint update.
+    }
+    this.notifyUpdate();
+    resolve(true);
   }
 
   /**
@@ -1180,4 +1215,36 @@ export class Viewpoint {
       ${cameraXML}
     </VisualizationInfo>`;
   }
+}
+
+/** sRGB bytes for linear bytes: a render target holds the scene in linear colour. */
+const LINEAR_TO_SRGB = (() => {
+  const table = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const c = i / 255;
+    const v = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+    table[i] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+  }
+  return table;
+})();
+
+/**
+ * PNG bytes of WebGPU render target pixels (RGBA, top row first, linear colour), or null where no 2D canvas
+ * is available to encode them.
+ */
+export async function encodeSnapshotPng(pixels: ArrayLike<number>, width: number, height: number) {
+  if (typeof OffscreenCanvas === "undefined") return null;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = LINEAR_TO_SRGB[pixels[i]];
+    rgba[i + 1] = LINEAR_TO_SRGB[pixels[i + 1]];
+    rgba[i + 2] = LINEAR_TO_SRGB[pixels[i + 2]];
+    rgba[i + 3] = pixels[i + 3];
+  }
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.putImageData(new ImageData(rgba, width, height), 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  return new Uint8Array(await blob.arrayBuffer());
 }
