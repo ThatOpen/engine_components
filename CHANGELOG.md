@@ -41,6 +41,7 @@
 - Gloss pass follows the camera after a projection change (#880) and no longer darkens the background (#881).
 - Edge, AO and gloss passes are cut by local clipping planes too (#838).
 - LengthMeasurement: no snap marker while disabled (#871); per-line colour, edge cache, picks after a camera move (#840).
+- LengthMeasurement: a click right after moving the pointer measures its own position instead of the previous one (a quick measure no longer gives 0 m).
 - Outliner: tile proxies detach with the tile (#836); awaited updates settle while tiles stream (#837).
 - Marker clustering stays local to its world, and deleting many markers reclusters once (#870, thanks rayw-lab).
 - SlopeAnnotationsTool label stays readable (#849).
