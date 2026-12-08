@@ -86,6 +86,7 @@ const setup = () => {
       this._enabled = value;
       clipper.list.set("p", this);
     },
+    onDraggingStarted: new OBC.Event(),
     onDraggingEnded: new OBC.Event(),
     onDisposed: new OBC.Event(),
   };
@@ -178,5 +179,49 @@ describe("ClipStyler.createFromClipping follows the plane (#878)", () => {
     // Enabling it again recomputes the section.
     await tick();
     expect(pending.length).toBe(2);
+  });
+
+  it("hides the old section while the plane is dragged, until the new cut is in", async () => {
+    const { styler, edges, plane, answer, pending } = setup();
+    await answer();
+    plane.onDraggingStarted.trigger();
+    expect(edges.visible).toBe(false);
+    plane.onDraggingEnded.trigger();
+    await tick();
+    // The new cut is still being computed: the old one stays hidden.
+    expect(pending.length).toBe(2);
+    expect(edges.visible).toBe(false);
+    await answer();
+    expect(edges.visible).toBe(true);
+
+    // Shown again only as the styler and the plane allow.
+    styler.visible = false;
+    plane.onDraggingStarted.trigger();
+    plane.onDraggingEnded.trigger();
+    await answer();
+    expect(edges.visible).toBe(false);
+  });
+
+  it("a cut that ends during a newer drag does not show the section", async () => {
+    const { edges, plane, answer } = setup();
+    await answer();
+    plane.onDraggingStarted.trigger();
+    plane.onDraggingEnded.trigger();
+    await tick();
+    plane.onDraggingStarted.trigger();
+    await answer(); // the first drag's cut comes in
+    expect(edges.visible).toBe(false);
+    plane.onDraggingEnded.trigger();
+    await answer();
+    expect(edges.visible).toBe(true);
+  });
+
+  it("stops following the plane once the section is disposed", async () => {
+    const { styler, plane, answer } = setup();
+    await answer();
+    const handlers = (event: any) => event.handlers.length;
+    styler.list.delete("e");
+    expect(handlers(plane.onDraggingStarted)).toBe(0);
+    expect(handlers(plane.onDraggingEnded)).toBe(0);
   });
 });
