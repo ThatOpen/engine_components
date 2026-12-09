@@ -65,3 +65,26 @@ it("opts into the IDS namespace, requirement descriptions and proper entity expo
     components.dispose();
   }
 });
+
+it("retains a material value and cardinality without a URI in schema-compliant exports", () => {
+  const components = new OBC.Components();
+  try {
+    const manager = components.get(OBC.IDSSpecifications);
+    manager.schemaCompliantExport = true;
+    const spec = manager.create("Material", ["IFC4"]);
+    const material = new OBC.IDSMaterial(components);
+    material.value = { type: "simple", parameter: "Concrete" };
+    material.cardinality = "prohibited";
+    spec.requirements.add(material);
+
+    const xml = manager.export({ title: "Material" }, [spec]);
+    expect(XMLValidator.validate(xml)).toBe(true);
+    const [reloaded] = manager.load(xml);
+    expect([...reloaded.requirements][0]).toMatchObject({
+      cardinality: "prohibited",
+      value: { type: "simple", parameter: "Concrete" },
+    });
+  } finally {
+    components.dispose();
+  }
+});
