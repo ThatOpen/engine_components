@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Preserve requirements metadata and emit the IDS 1.0 namespace on export. */
+  schemaCompliantExport = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
@@ -261,7 +264,16 @@ export class IDSSpecifications extends Component {
     specifications: Iterable<IDSSpecification> = this.list.values(),
   ) {
     const _specifications = specifications ?? this.list;
-    const xml = `<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns:ids="http://standards.buildingsmart.org/IDS">
+    const namespace = this.schemaCompliantExport
+      ? ' xmlns="http://standards.buildingsmart.org/IDS"'
+      : "";
+    const date = info.date
+      ? (info.date instanceof Date
+          ? info.date.toISOString()
+          : String(info.date)
+        ).split("T")[0]
+      : undefined;
+    const xml = `<ids${namespace} xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns:ids="http://standards.buildingsmart.org/IDS">
   <!-- Made with That Open Engine ${Components.release} (https://github.com/thatopen/engine_components) -->
   <info>
     <title>${XML.escape(info.title)}</title>
@@ -269,7 +281,7 @@ export class IDSSpecifications extends Component {
     ${info.version ? `<version>${XML.escape(info.version)}</version>` : ""}
     ${info.description ? `<description>${XML.escape(info.description)}</description>` : ""}
     ${info.author ? `<author>${XML.escape(info.author)}</author>` : ""}
-    ${info.date ? `<date>${info.date.toISOString().split("T")[0]}</date>` : ""}
+    ${date ? `<date>${XML.escape(date)}</date>` : ""}
     ${info.purpose ? `<purpose>${XML.escape(info.purpose)}</purpose>` : ""}
     ${info.milestone ? `<milestone>${XML.escape(info.milestone)}</milestone>` : ""}
   </info>

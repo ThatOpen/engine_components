@@ -36,7 +36,11 @@ export class IDSSpecification implements IDSSpecificationData {
    * (prohibited, no match may exist at all). Any other combination isn't
    * valid per spec, and returns `null`.
    */
-  get applicabilityCardinality(): "required" | "optional" | "prohibited" | null {
+  get applicabilityCardinality():
+    | "required"
+    | "optional"
+    | "prohibited"
+    | null {
     const { applicabilityMinOccurs: min, applicabilityMaxOccurs: max } = this;
     if (min === 1 && max === "unbounded") return "required";
     if (min === 0 && max === "unbounded") return "optional";
@@ -82,7 +86,8 @@ export class IDSSpecification implements IDSSpecificationData {
     config: { skipIfFails: boolean } = { skipIfFails: true },
   ) {
     // Nothing to test: skip collecting the applicable elements, as before.
-    if (this.requirements.size === 0) return new FRAGS.DataMap() as IDSCheckResult;
+    if (this.requirements.size === 0)
+      return new FRAGS.DataMap() as IDSCheckResult;
     return (await this.run(modelIds, config)).result;
   }
 
@@ -184,13 +189,23 @@ export class IDSSpecification implements IDSSpecificationData {
       ? `instructions="${XML.escape(this.instructions)}"`
       : "";
 
+    const { schemaCompliantExport } = this.components.get(IDSSpecifications);
+    const descriptionAttribute =
+      schemaCompliantExport && this.requirementsDescription
+        ? ` description="${XML.escape(this.requirementsDescription)}"`
+        : "";
+    const requirements =
+      schemaCompliantExport && this.requirements.size === 0
+        ? ""
+        : `<requirements${descriptionAttribute}>
+        ${[...this.requirements].map((facet) => facet.serialize("requirement")).join("\n")}
+      </requirements>`;
+
     const xml = `<specification ifcVersion="${[...this.ifcVersion].join(" ")}" ${name} ${identifier} ${description} ${instructions}>
       <applicability minOccurs="${this.applicabilityMinOccurs}" maxOccurs="${this.applicabilityMaxOccurs}">
         ${[...this.applicability].map((facet) => facet.serialize("applicability")).join("\n")}
       </applicability>
-      <requirements>
-        ${[...this.requirements].map((facet) => facet.serialize("requirement")).join("\n")}
-      </requirements>
+      ${requirements}
     </specification>`;
     return xml;
   }

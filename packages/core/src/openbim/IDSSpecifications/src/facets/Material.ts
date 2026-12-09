@@ -60,7 +60,7 @@ export class IDSMaterial extends IDSFacet {
       attributes += `cardinality="${this.cardinality}"`;
       attributes += this.uri ? `uri=${this.uri}` : "";
       attributes += this.instructions
-        ? `instructions="${XML.escape(this.instructions)}"`
+        ? ` instructions="${XML.escape(this.instructions)}"`
         : "";
     }
     return `<material ${attributes}>
