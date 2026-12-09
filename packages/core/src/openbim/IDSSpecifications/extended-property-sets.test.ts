@@ -13,7 +13,9 @@ const fixtures = path.resolve(
 const files = fs
   .readdirSync(fixtures)
   .filter((file) =>
-    /(?:predefined_properties|material_properties).*\.ids$/.test(file),
+    /(?:predefined_properties|material_properties|properties_can_be_inherited_from_the_type_1_2).*\.ids$/.test(
+      file,
+    ),
   );
 
 it.each(files)("checks extended property sets: %s", async (file) => {
@@ -24,6 +26,10 @@ it.each(files)("checks extended property sets: %s", async (file) => {
   };
   importer.includeMaterialProperties = true;
   importer.includeRelationNames = true;
+  importer.relations.set(WEBIFC.IFCRELDEFINESBYTYPE, {
+    forRelated: "IsTypedBy",
+    forRelating: "ObjectTypeOf",
+  });
   importer.classes.abstract.add(WEBIFC.IFCDOORLININGPROPERTIES);
   importer.classes.abstract.add(WEBIFC.IFCDOORPANELPROPERTIES);
   const bytes = await importer.process({

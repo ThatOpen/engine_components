@@ -332,6 +332,11 @@ export class IDSProperty extends IDSFacet {
         },
       );
 
+      // Keep the occurrence query shallow. Fetch each referenced type once
+      // for this specification without bringing along its other occurrences.
+      const types = extended
+        ? await this.getReferencedTypeSets(items, modelId, model, data)
+        : undefined;
       for (const item of data) {
         const checks = this.getItemChecks(
           collector,
@@ -347,7 +352,7 @@ export class IDSProperty extends IDSFacet {
         // if it were required instead, the checker tool must not log an
         // error", IDS developer guide).
         const facetChecks: IDSCheck[] = [];
-        const present = await this.evalFacet(item, facetChecks, schema);
+        const present = await this.evalFacet(item, facetChecks, schema, types);
         const matches =
           facetChecks.length > 0 && facetChecks.every(({ pass }) => pass);
 
@@ -372,6 +377,62 @@ export class IDSProperty extends IDSFacet {
     }
   }
 
+  private getLocalId(item: FRAGS.ItemData) {
+    const id = item._localId;
+    return id && !Array.isArray(id) && typeof id.value === "number"
+      ? id.value
+      : undefined;
+  }
+
+  private async getReferencedTypeSets(
+    items: ModelIdMap,
+    modelId: string,
+    model: FRAGS.FragmentsModel,
+    data: FRAGS.ItemData[],
+  ) {
+    const ids = new Set<number>();
+    for (const item of data) {
+      if (!Array.isArray(item.IsTypedBy)) continue;
+      for (const type of item.IsTypedBy) {
+        const id = this.getLocalId(type);
+        if (id !== undefined && !Array.isArray(type.HasPropertySets))
+          ids.add(id);
+      }
+    }
+    const result = new Map<number, FRAGS.ItemData[]>();
+    if (!ids.size) return result;
+    const localIds = [...ids];
+    for (let offset = 0; offset < localIds.length; offset += 5_000) {
+      const types = await this.getSharedItemsData(
+        items,
+        modelId,
+        model,
+        `referenced-type-psets:${offset}`,
+        {
+          relations: {
+            HasPropertySets: { attributes: true, relations: true },
+            HasProperties: { attributes: true, relations: true },
+            Properties: { attributes: true, relations: false },
+            ExtendedProperties: { attributes: true, relations: false },
+            PartOfPset: { attributes: false, relations: false },
+            DefinesType: { attributes: false, relations: false },
+            DefinesOccurrence: { attributes: false, relations: false },
+            ObjectTypeOf: { attributes: false, relations: false },
+            Types: { attributes: false, relations: false },
+          },
+        },
+        localIds.slice(offset, offset + 5_000),
+      );
+      for (const type of types) {
+        const id = this.getLocalId(type);
+        if (id !== undefined && Array.isArray(type.HasPropertySets)) {
+          result.set(id, type.HasPropertySets);
+        }
+      }
+    }
+    return result;
+  }
+
   /**
    * Checks the property set, name, value and data type of one item, as for a
    * required facet, and returns whether a property with the required set and
@@ -381,8 +442,9 @@ export class IDSProperty extends IDSFacet {
     item: FRAGS.ItemData,
     checks: IDSCheck[],
     schema?: string,
+    types?: Map<number, FRAGS.ItemData[]>,
   ) {
-    const sets = await this.getPsets(item, schema);
+    const sets = await this.getPsets(item, schema, types);
     const matchingSets = sets.filter((set) => {
       if (!(set.Name && "value" in set.Name)) return false;
       const result = this.evalRequirement(
@@ -570,8 +632,20 @@ export class IDSProperty extends IDSFacet {
     };
   }
 
-  private async getPsets(item: FRAGS.ItemData, schema?: string) {
+  private async getPsets(
+    item: FRAGS.ItemData,
+    schema?: string,
+    types?: Map<number, FRAGS.ItemData[]>,
+  ) {
     let typeSets = this.getTypePsets(item);
+    if (types && Array.isArray(item.IsTypedBy)) {
+      for (const type of item.IsTypedBy) {
+        const id = this.getLocalId(type);
+        if (id !== undefined && !Array.isArray(type.HasPropertySets)) {
+          typeSets.push(...(types.get(id) ?? []));
+        }
+      }
+    }
     let own = Array.isArray(item.IsDefinedBy) ? item.IsDefinedBy : [];
     if (schema) {
       typeSets = typeSets.map((definition) =>
