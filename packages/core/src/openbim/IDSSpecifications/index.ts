@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Enable attribute applicability and IDS 1.0 attribute checks. Off by default. */
+  enableAttributeEvaluation = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
