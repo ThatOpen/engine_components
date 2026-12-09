@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Enable matching and evaluation of classification facets. Off by default. */
+  enableClassification = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
