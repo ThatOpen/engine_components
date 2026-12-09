@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Compare numeric properties in the units nominated by IDS. Off by default. */
+  normalizePropertyUnits = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);

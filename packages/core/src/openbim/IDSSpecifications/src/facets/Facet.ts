@@ -20,7 +20,7 @@ import { ModelIdDataMap, ModelIdMap } from "../../../../fragments";
  */
 const sharedItemsData = new WeakMap<
   ModelIdMap,
-  Map<string, Promise<FRAGS.ItemData[]>>
+  Map<string, Promise<unknown>>
 >();
 
 export abstract class IDSFacet {
@@ -51,7 +51,18 @@ export abstract class IDSFacet {
     key: string,
     config?: Parameters<FRAGS.FragmentsModel["getItemsData"]>[1],
   ) {
-    const fetch = () => model.getItemsData([...items[modelId]], config);
+    return this.getSharedData(items, modelId, key, () =>
+      model.getItemsData([...items[modelId]], config),
+    );
+  }
+
+  /** Share other read-only model data within the same specification run. */
+  protected getSharedData<T>(
+    items: ModelIdMap,
+    modelId: string,
+    key: string,
+    fetch: () => Promise<T>,
+  ) {
     const shared = sharedItemsData.get(items);
     if (!shared) return fetch();
     const fullKey = `${key}:${modelId}`;
@@ -60,7 +71,7 @@ export abstract class IDSFacet {
       data = fetch();
       shared.set(fullKey, data);
     }
-    return data;
+    return data as Promise<T>;
   }
 
   // Used when the facet is a requirement
