@@ -28,13 +28,11 @@ const refs = (item: FRAGS.ItemData, name: string) =>
 
 /** Read explicit property units and project units. Convert numerical IDS values to SI. */
 export async function idsUnitConverter(model: FRAGS.FragmentsModel) {
-  const ids = Object.values(
-    await model.getItemsOfCategories([
-      /UNIT/,
-      /MEASUREWITHUNIT$/,
-      /^IFCPROJECT$/,
-    ]),
-  ).flat();
+  const categories = await model.getItemsOfCategories([
+    /UNIT/,
+    /MEASUREWITHUNIT$/,
+    /^IFCPROJECT$/,
+  ]);
   const options = {
     attributesDefault: true,
     relations: Object.fromEntries(
@@ -49,13 +47,18 @@ export async function idsUnitConverter(model: FRAGS.FragmentsModel) {
     ),
   };
   const byId = new Map<number, FRAGS.ItemData>();
-  for (let offset = 0; offset < ids.length; offset += 5_000) {
-    for (const item of await model.getItemsData(
-      ids.slice(offset, offset + 5_000),
-      options,
-    )) {
-      const id = value(item, "_localId");
-      if (typeof id === "number") byId.set(id, item);
+  // Fragments caches item data for the duration of a read. Keep units,
+  // assignments and projects in separate batches so a shallow reference
+  // cannot mask the outgoing relations of an item that is also a root.
+  for (const ids of Object.values(categories)) {
+    for (let offset = 0; offset < ids.length; offset += 5_000) {
+      for (const item of await model.getItemsData(
+        ids.slice(offset, offset + 5_000),
+        options,
+      )) {
+        const id = value(item, "_localId");
+        if (typeof id === "number") byId.set(id, item);
+      }
     }
   }
   const read = (item: FRAGS.ItemData) =>

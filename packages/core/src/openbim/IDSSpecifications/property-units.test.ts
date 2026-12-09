@@ -1,5 +1,7 @@
+import * as fs from "fs";
+import * as path from "path";
 import { expect, it, vi } from "vitest";
-import type * as FRAGS from "@thatopen/fragments";
+import * as FRAGS from "@thatopen/fragments";
 import { loadSourceBundle } from "../../../tests/source-bundle";
 
 const OBC = await loadSourceBundle();
@@ -85,7 +87,9 @@ it("normalizes explicit and project units only when enabled and shares the model
     manager.normalizePropertyUnits = true;
     expect((await check()).pass).toBe(true);
     expect(model.getItemsData.mock.calls.map(([ids]) => ids)).toEqual([
-      [12, 10, 11, 13],
+      [12],
+      [10, 11],
+      [13],
       [1],
     ]);
   } finally {
@@ -93,3 +97,48 @@ it("normalizes explicit and project units only when enabled and shares the model
     components.dispose();
   }
 });
+
+const fixtures = path.resolve(
+  __dirname,
+  "../../../tests/fixtures/ids-conformance/property",
+);
+const unitCases = fs
+  .readdirSync(fixtures)
+  .filter((file) => file.includes("unit_conversions") && file.endsWith(".ids"));
+
+it.each(unitCases)(
+  "reads project units from a converted IFC: %s",
+  async (file) => {
+    const importer = new FRAGS.IfcImporter();
+    importer.wasm = {
+      path: `${path.resolve(__dirname, "../../../../../node_modules/web-ifc")}/`,
+      absolute: true,
+    };
+    importer.includeRelationNames = true;
+    const bytes = await importer.process({
+      bytes: fs.readFileSync(
+        path.join(fixtures, file.replace(/\.ids$/, ".ifc")),
+      ),
+      raw: true,
+    });
+    const model = new FRAGS.SingleThreadedFragmentsModel("model", bytes, true);
+    const components = new OBC.Components();
+    const spy = vi
+      .spyOn(components.get(OBC.FragmentsManager), "list", "get")
+      .mockReturnValue(new Map([["model", model]]) as never);
+    try {
+      const manager = components.get(OBC.IDSSpecifications);
+      manager.normalizePropertyUnits = true;
+      const [spec] = manager.load(
+        fs.readFileSync(path.join(fixtures, file), "utf8"),
+      );
+      const result = await spec.verify([/^model$/], { skipIfFails: false });
+      expect(result.applicable).toBe(1);
+      expect(result.pass).toBe(file.startsWith("pass-"));
+    } finally {
+      spy.mockRestore();
+      components.dispose();
+      model.dispose();
+    }
+  },
+);
