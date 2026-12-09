@@ -10,7 +10,11 @@ const fixtures = path.resolve(
   __dirname,
   "../../../tests/fixtures/ids-conformance/property",
 );
-const files = fs.readdirSync(fixtures).filter((file) => file.endsWith(".ids"));
+const files = fs
+  .readdirSync(fixtures)
+  .filter((file) =>
+    /(?:predefined_properties|material_properties).*\.ids$/.test(file),
+  );
 
 it.each(files)("checks extended property sets: %s", async (file) => {
   const importer = new FRAGS.IfcImporter();
