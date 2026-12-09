@@ -38,6 +38,7 @@
   "scripts": {
     "dev": "vite --host",
     "test": "vitest --run",
+    "test:ids-conformance": "vitest run --config vite.config-ids-conformance.ts",
     "build": "tsc --p ./tsconfig-build.json && vite build && tsc -p ./tsconfig.realityCapture.json",
     "prepublishOnly": "node ./resources/updateComponentsVersion.mjs && yarn build",
     "publish-repo": "npm publish"
