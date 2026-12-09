@@ -89,19 +89,13 @@ export class IDSPartOf extends IDSFacet {
       : [...new Set(Object.values(relations).flat())];
     if (!names)
       throw new Error(`Unsupported IDS partOf relation: ${this.relation}`);
-    const options = {
-      attributesDefault: true,
-      relations: Object.fromEntries(
-        names.map((name) => [name, { attributes: true, relations: false }]),
-      ),
-    };
     for (const [modelId, ids] of Object.entries(items)) {
       const model = fragments.list.get(modelId);
       if (!model) continue;
       const targets = matchingParents[modelId] ?? new Set<number>();
       if (!targets.size) continue;
-      // Expand one level at a time. Keep parent IDs rather than retaining
-      // complete item data, and reuse each read across all starting items.
+      // Raw relations avoid the shallow snapshots that getItemsData can
+      // return when a parent is reached both as a reference and as a root.
       const parentsByItem = new Map<number, number[]>();
       const queued = new Set(ids);
       let level = [...ids];
@@ -109,27 +103,14 @@ export class IDSPartOf extends IDSFacet {
         const next: number[] = [];
         for (let offset = 0; offset < level.length; offset += batchSize) {
           const batch = level.slice(offset, offset + batchSize);
-          for (const item of await model.getItemsData(batch, options)) {
-            const id = Array.isArray(item._localId)
-              ? undefined
-              : item._localId?.value;
-            if (typeof id !== "number") continue;
-            const parents: number[] = [];
-            for (const name of names) {
-              const related = item[name];
-              if (!Array.isArray(related)) continue;
-              for (const parent of related) {
-                const parentId = Array.isArray(parent._localId)
-                  ? undefined
-                  : parent._localId?.value;
-                if (typeof parentId !== "number") continue;
-                parents.push(parentId);
-                if (queued.has(parentId) || targets.has(parentId)) continue;
-                queued.add(parentId);
-                next.push(parentId);
-              }
-            }
+          for (const [id, { data }] of await model.getRelations(batch)) {
+            const parents = names.flatMap((name) => data[name] ?? []);
             parentsByItem.set(id, parents);
+            for (const parent of parents) {
+              if (queued.has(parent) || targets.has(parent)) continue;
+              queued.add(parent);
+              next.push(parent);
+            }
           }
         }
         level = next;

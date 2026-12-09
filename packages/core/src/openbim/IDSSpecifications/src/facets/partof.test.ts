@@ -89,13 +89,18 @@ it("keeps partOf off by default and batches transitive reads", async () => {
       patterns.some((pattern) => pattern.test("IFCWALL"))
         ? { IFCWALL: ids }
         : { IFCBUILDINGSTOREY: [storey] },
-    getItemsData: vi.fn(async (batch: number[]) =>
-      batch.map((id) => ({
-        _localId: { value: id },
-        Decomposes: [
-          { _localId: { value: id === intermediate ? storey : intermediate } },
-        ],
-      })),
+    getRelations: vi.fn(
+      async (batch: number[]) =>
+        new Map(
+          batch.map((id) => [
+            id,
+            {
+              data: {
+                Decomposes: [id === intermediate ? storey : intermediate],
+              },
+            },
+          ]),
+        ),
     ),
   };
   const components = new OBC.Components();
@@ -111,15 +116,15 @@ it("keeps partOf off by default and batches transitive reads", async () => {
     const selected: Record<string, Set<number>> = {};
     await facet.getEntities([/^model$/], selected);
     expect(selected).toEqual({});
-    expect(model.getItemsData).not.toHaveBeenCalled();
+    expect(model.getRelations).not.toHaveBeenCalled();
 
     manager.enablePartOf = true;
     await facet.getEntities([/^model$/], selected);
     expect(selected.model).toEqual(new Set(ids));
     expect(
-      model.getItemsData.mock.calls.map(([batch]) => batch.length),
+      model.getRelations.mock.calls.map(([batch]) => batch.length),
     ).toEqual([5000, 5000, 1, 1]);
-    expect(model.getItemsData.mock.calls.at(-1)?.[0]).toEqual([intermediate]);
+    expect(model.getRelations.mock.calls.at(-1)?.[0]).toEqual([intermediate]);
   } finally {
     spy.mockRestore();
     components.dispose();
