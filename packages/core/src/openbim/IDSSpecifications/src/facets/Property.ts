@@ -11,6 +11,9 @@ import {
 import { ModelIdMapUtils } from "../../../../utils";
 import { XML } from "../../../../utils/xml";
 
+import { IDSSpecifications } from "../..";
+import { IDS_PREDEFINED_PROPERTIES } from "./predefined-properties";
+
 // https://github.com/buildingSMART/IDS/blob/development/Documentation/UserManual/property-facet.md
 
 export class IDSProperty extends IDSFacet {
@@ -291,13 +294,27 @@ export class IDSProperty extends IDSFacet {
     for (const modelId of Object.keys(items)) {
       const model = fragments.list.get(modelId);
       if (!model) continue;
+      const extended =
+        this._components.get(IDSSpecifications).enableExtendedPropertySets;
+      const schema = extended
+        ? String((await model.getMetadata()).schema)
+        : undefined;
       const data = await this.getSharedItemsData(
         items,
         modelId,
         model,
-        "psets",
+        extended ? "psets-extended" : "psets",
         {
           relations: {
+            ...(extended
+              ? {
+                  HasProperties: { attributes: true, relations: true },
+                  Properties: { attributes: true, relations: false },
+                  ExtendedProperties: { attributes: true, relations: false },
+                  Material: { attributes: false, relations: false },
+                  PartOfPset: { attributes: false, relations: false },
+                }
+              : {}),
             IsDefinedBy: { attributes: true, relations: true },
             IsTypedBy: { attributes: true, relations: false },
             HasPropertySets: { attributes: true, relations: true },
@@ -330,7 +347,7 @@ export class IDSProperty extends IDSFacet {
         // if it were required instead, the checker tool must not log an
         // error", IDS developer guide).
         const facetChecks: IDSCheck[] = [];
-        const present = await this.evalFacet(item, facetChecks);
+        const present = await this.evalFacet(item, facetChecks, schema);
         const matches =
           facetChecks.length > 0 && facetChecks.every(({ pass }) => pass);
 
@@ -360,8 +377,12 @@ export class IDSProperty extends IDSFacet {
    * required facet, and returns whether a property with the required set and
    * name is present at all.
    */
-  private async evalFacet(item: FRAGS.ItemData, checks: IDSCheck[]) {
-    const sets = await this.getPsets(item);
+  private async evalFacet(
+    item: FRAGS.ItemData,
+    checks: IDSCheck[],
+    schema?: string,
+  ) {
+    const sets = await this.getPsets(item, schema);
     const matchingSets = sets.filter((set) => {
       if (!(set.Name && "value" in set.Name)) return false;
       const result = this.evalRequirement(
@@ -453,7 +474,7 @@ export class IDSProperty extends IDSFacet {
   }
 
   private getPropertyListName(item: FRAGS.ItemData) {
-    let propsListName: "HasProperties" | "Quantities" | undefined;
+    let propsListName: string | undefined;
     if (!(item._category && "value" in item._category)) return propsListName;
 
     if (item._category.value === "IFCPROPERTYSET")
@@ -461,6 +482,10 @@ export class IDSProperty extends IDSFacet {
     if (item._category.value === "IFCELEMENTQUANTITY")
       propsListName = "Quantities";
 
+    if (item._category.value === "IFCMATERIALPROPERTIES")
+      propsListName = "Properties";
+    if (item._category.value === "IFCEXTENDEDMATERIALPROPERTIES")
+      propsListName = "ExtendedProperties";
     return propsListName;
   }
 
@@ -519,16 +544,54 @@ export class IDSProperty extends IDSFacet {
     return psets;
   }
 
-  private async getPsets(item: FRAGS.ItemData) {
-    const typeSets = this.getTypePsets(item);
-    if (!Array.isArray(item.IsDefinedBy)) return typeSets;
+  private asPropertySet(definition: FRAGS.ItemData, schema: string) {
+    const category = definition._category;
+    if (!category || !("value" in category)) return definition;
+    const canonicalSchema = schema.startsWith("IFC4X3") ? "IFC4X3" : schema;
+    const types =
+      IDS_PREDEFINED_PROPERTIES[canonicalSchema]?.[String(category.value)];
+    if (!types) return definition;
+
+    const properties: FRAGS.ItemData[] = [];
+    for (const [name, type] of Object.entries(types)) {
+      const attribute = definition[name];
+      if (!attribute || Array.isArray(attribute) || attribute.value == null)
+        continue;
+      properties.push({
+        _category: { value: "IFCPROPERTYSINGLEVALUE" },
+        Name: { value: name },
+        NominalValue: { value: attribute.value, type },
+      });
+    }
+    return {
+      ...definition,
+      _category: { value: "IFCPROPERTYSET" },
+      HasProperties: properties,
+    };
+  }
+
+  private async getPsets(item: FRAGS.ItemData, schema?: string) {
+    let typeSets = this.getTypePsets(item);
+    let own = Array.isArray(item.IsDefinedBy) ? item.IsDefinedBy : [];
+    if (schema) {
+      typeSets = typeSets.map((definition) =>
+        this.asPropertySet(definition, schema),
+      );
+      const materialSets = Array.isArray(item.HasProperties)
+        ? item.HasProperties
+        : [];
+      own = [...own, ...materialSets].map((definition) =>
+        this.asPropertySet(definition, schema),
+      );
+    }
+    if (!own.length) return typeSets;
 
     const sets: FRAGS.ItemData[] = [];
     // Type property sets already represented by (merged into) an instance
     // pset of the same name, so we don't add them again below.
     const mergedTypeSets = new Set<FRAGS.ItemData>();
 
-    for (const definition of item.IsDefinedBy) {
+    for (const definition of own) {
       if (!(definition.Name && "value" in definition.Name)) continue;
       const definitionName = definition.Name.value;
       const propsListName = this.getPropertyListName(definition);
