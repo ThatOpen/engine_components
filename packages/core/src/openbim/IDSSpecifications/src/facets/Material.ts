@@ -275,19 +275,49 @@ export class IDSMaterial extends IDSFacet {
             typeAssociations.get(item._localId.value as number) ?? [];
         }
 
-        // Without a material association, the element has no material.
+        // Evaluate the facet itself (as if required), then apply the
+        // cardinality once. Prohibited: passes when the facet does not match.
+        // Optional: passes when the element has no material, and otherwise
+        // only when it matches.
+        const facetChecks: IDSCheck[] = [];
+        let matches = false;
         if (associations.length === 0) {
-          checks.push({
+          // Without a material association, the element has no material.
+          facetChecks.push({
             parameter: null,
             currentValue: null,
             requiredValue: this.value,
             pass: false,
           });
-          continue;
+        } else {
+          for (const association of associations) {
+            if (this.hasValidMaterial(association, facetChecks)) {
+              matches = true;
+              break;
+            }
+          }
         }
 
-        for (const association of associations) {
-          if (this.hasValidMaterial(association, checks)) break;
+        const currentValue = associations.length === 0 ? null : matches;
+        if (this.cardinality === "prohibited") {
+          checks.push({
+            parameter: null,
+            currentValue,
+            requiredValue: this.value,
+            pass: !matches,
+          });
+        } else if (
+          this.cardinality === "optional" &&
+          associations.length === 0
+        ) {
+          checks.push({
+            parameter: null,
+            currentValue: null,
+            requiredValue: this.value,
+            pass: true,
+          });
+        } else {
+          checks.push(...facetChecks);
         }
       }
     }
@@ -312,7 +342,9 @@ export class IDSMaterial extends IDSFacet {
     const value = this.value;
     const names = this.getMaterialNames(item);
     if (
-      names.some((name) => this.evalRequirement(name, value, "Value", checks))
+      names.some((name) =>
+        this.evalRequirement(name, value, "Value", checks, "required"),
+      )
     ) {
       return true;
     }
@@ -328,7 +360,7 @@ export class IDSMaterial extends IDSFacet {
     // Nothing to compare at all: record the failure, so the element doesn't
     // pass for lack of a check.
     if (checks && !checks.some(({ parameter }) => parameter === "Value")) {
-      this.evalRequirement(null, value, "Value", checks);
+      this.evalRequirement(null, value, "Value", checks, "required");
     }
     return false;
   }

@@ -71,23 +71,50 @@ describe("IDSMaterial", () => {
     return facet;
   };
 
-  it("tests every element, not only the first one", async () => {
+  const run = async (facet: InstanceType<typeof OBC.IDSMaterial>) => {
     const results = new FRAGS.DataMap<
       string,
       FRAGS.DataMap<number, { pass: boolean }>
     >();
-    await concrete().test({ [MODEL_ID]: new Set(WALLS) }, results as never);
+    await facet.test({ [MODEL_ID]: new Set(WALLS) }, results as never);
     const tested = [...results.get(MODEL_ID)!.keys()].sort((a, b) => a - b);
     const passing = [...results.get(MODEL_ID)!.entries()]
       .filter(([, result]) => result.pass)
       .map(([id]) => id)
       .sort((a, b) => a - b);
+    return { tested, passing };
+  };
+
+  it("tests every element, not only the first one", async () => {
+    const { tested, passing } = await run(concrete());
 
     expect(tested).toEqual(WALLS);
     // #42 has only its type's Concrete; #43's own Steel overrides it; #46's
     // constituent set has no material at all; #47 matches by its layer set's
     // name, while nothing in #48's layer set matches.
     expect(passing).toEqual(CONCRETE_WALLS);
+  });
+
+  it("as optional, passes elements without material and those that match", async () => {
+    const facet = concrete();
+    facet.cardinality = "optional";
+    const { passing } = await run(facet);
+    // #46 has a (empty) material association, so it must match.
+    expect(passing).toEqual([40, 42, 44, 47]);
+  });
+
+  it("as prohibited, passes the elements the required facet fails", async () => {
+    const facet = concrete();
+    facet.cardinality = "prohibited";
+    const { passing } = await run(facet);
+    expect(passing).toEqual([41, 43, 44, 46, 48]);
+  });
+
+  it("as prohibited without a value, passes only elements without material", async () => {
+    const facet = new OBC.IDSMaterial(components);
+    facet.cardinality = "prohibited";
+    const { passing } = await run(facet);
+    expect(passing).toEqual([44]);
   });
 
   it("selects elements that use their type's material", async () => {
