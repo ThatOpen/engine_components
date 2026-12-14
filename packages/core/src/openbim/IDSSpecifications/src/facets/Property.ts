@@ -581,6 +581,18 @@ export class IDSProperty extends IDSFacet {
     if (this.value) {
       const facetValue = this.value;
       const match = values.find((value) => {
+        // With textValues, evalRequirement compares with the type of the
+        // model value, so an IFCTEXT "410.20257" matches the IDS text
+        // "410.20257" (issue #731) without the alignment below.
+        if (this.textValues) {
+          return this.evalRequirement(
+            value,
+            facetValue,
+            "Value",
+            undefined,
+            "required",
+          );
+        }
         const parameter = structuredClone(facetValue);
         // The IDS XML parser coerces numeric-looking simpleValues to JS numbers
         // (e.g. "410.20257" becomes 410.20257). When the actual IFC value is a
