@@ -162,7 +162,7 @@ const topic = bcfTopics.create({
   priority: "Major",
   stage: "Design",
   labels: new Set(["Architecture", "Cost Estimation"]),
-  assignedTo: "juan.hoyos@thatopen.com",
+  assignedTo: "user@example.com",
 });
 
 /* MD
