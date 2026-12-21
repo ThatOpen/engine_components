@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Interpret IFC2X3 occurrence/type pairs using the IDS entity mapping. */
+  enableIfc2x3EntityMapping = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
