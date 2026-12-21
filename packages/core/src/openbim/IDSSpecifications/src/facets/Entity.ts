@@ -1,4 +1,5 @@
 import * as FRAGS from "@thatopen/fragments";
+import { IDSSpecifications } from "../..";
 import { Components } from "../../../../core/Components";
 import { IDSFacet } from "./Facet";
 import { IDSCheck, IDSFacetParameter, IDSItemCheckResult } from "../types";
@@ -25,12 +26,17 @@ export class IDSEntity extends IDSFacet {
 
   serialize(type: "applicability" | "requirement") {
     const nameXML = getParameterXML("Name", this.name);
-    const predefinedTypeXML = getParameterXML("Name", this.predefinedType);
+    const { schemaCompliantExport } = this._components.get(IDSSpecifications);
+    const predefinedTypeXML = getParameterXML(
+      schemaCompliantExport ? "PredefinedType" : "Name",
+      this.predefinedType,
+    );
     let attributes = "";
     if (type === "requirement") {
-      attributes += `cardinality="${this.cardinality}"`;
+      if (!schemaCompliantExport)
+        attributes += `cardinality="${this.cardinality}"`;
       attributes += this.instructions
-        ? `instructions="${XML.escape(this.instructions)}"`
+        ? ` instructions="${XML.escape(this.instructions)}"`
         : "";
     }
     return `<entity ${attributes}>

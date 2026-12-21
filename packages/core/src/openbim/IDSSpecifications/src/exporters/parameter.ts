@@ -30,12 +30,12 @@ export const getParameterXML = (
     const { min, minInclusive, max, maxInclusive } = parameter.parameter;
     let minTag = "";
     if (min !== undefined) {
-      minTag = `<xs:min${minInclusive ? "Inclusive" : "Exclusive"} value="${min}">`;
+      minTag = `<xs:min${minInclusive ? "Inclusive" : "Exclusive"} value="${min}" />`;
     }
 
     let maxTag = "";
     if (max !== undefined) {
-      maxTag = `<xs:max${maxInclusive ? "Inclusive" : "Exclusive"} value="${max}">`;
+      maxTag = `<xs:max${maxInclusive ? "Inclusive" : "Exclusive"} value="${max}" />`;
     }
 
     parameterXML = `<xs:restriction base="xs:double">

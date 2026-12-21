@@ -1,4 +1,5 @@
 import * as FRAGS from "@thatopen/fragments";
+import { IDSSpecifications } from "../..";
 import {
   FragmentsManager,
   ModelIdDataMap,
@@ -53,14 +54,16 @@ export class IDSMaterial extends IDSFacet {
   uri?: string;
 
   serialize(type: "applicability" | "requirement") {
-    if (!(this.value && this.uri)) return "<material />";
+    const compliant =
+      this._components.get(IDSSpecifications).schemaCompliantExport;
+    if (!compliant && !(this.value && this.uri)) return "<material />";
     const valueXML = getParameterXML("Value", this.value);
     let attributes = "";
     if (type === "requirement") {
       attributes += `cardinality="${this.cardinality}"`;
-      attributes += this.uri ? `uri=${this.uri}` : "";
+      attributes += this.uri ? ` uri="${XML.escape(this.uri)}"` : "";
       attributes += this.instructions
-        ? `instructions="${XML.escape(this.instructions)}"`
+        ? ` instructions="${XML.escape(this.instructions)}"`
         : "";
     }
     return `<material ${attributes}>
