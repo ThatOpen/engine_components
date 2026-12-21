@@ -123,6 +123,14 @@ class DxfWriter {
   }
 }
 
+/** Handles of the OBJECTS section entries that table records refer to. */
+interface DxfObjectHandles {
+  root: string;
+  groups: string;
+  plotStyles: string;
+  normalPlotStyle: string;
+}
+
 // ─── Public context types ─────────────────────────────────────────────────────
 
 /** Optional text formatting overrides for {@link DxfWriteContext.writeText}. */
@@ -253,8 +261,16 @@ export class DxfExporter {
     const blocks = techDrawings.systems.get(BlockAnnotations) as BlockAnnotations | undefined;
     const blockNames = blocks ? [...blocks.definitions.keys()] : [];
 
+    // Reserved first: LAYER records (written before OBJECTS) point at the plot style.
+    const objects: DxfObjectHandles = {
+      root: w.handle(),
+      groups: w.handle(),
+      plotStyles: w.handle(),
+      normalPlotStyle: w.handle(),
+    };
+
     this._writeHeader(w, isPaper);
-    this._writeTables(w, layers, blockNames);
+    this._writeTables(w, layers, blockNames, objects);
     this._writeBlocks(w, blocks ?? null);
 
     w.p(0, "SECTION").p(2, "ENTITIES");
@@ -302,7 +318,7 @@ export class DxfExporter {
     }
 
     w.p(0, "ENDSEC");
-    this._writeObjects(w);
+    this._writeObjects(w, objects);
     w.p(0, "EOF");
 
     this._viewport = null;
@@ -323,12 +339,18 @@ export class DxfExporter {
     w.p(0, "ENDSEC");
   }
 
-  private _writeTables(w: DxfWriter, layers: DrawingLayer[], blockNames: string[]): void {
+  private _writeTables(
+    w: DxfWriter, layers: DrawingLayer[], blockNames: string[], objects: DxfObjectHandles,
+  ): void {
     w.p(0, "SECTION").p(2, "TABLES");
 
     w.symbolTable("VPORT", 0).p(0, "ENDTAB");
 
-    w.symbolTable("LTYPE", 1);
+    w.symbolTable("LTYPE", 3);
+    for (const name of ["ByBlock", "ByLayer"]) {
+      w.symbolRecord("LTYPE", "AcDbLinetypeTableRecord")
+        .p(2, name).p(70, 0).p(3, "").p(72, 65).p(73, 0).n(40, 0.0);
+    }
     w.symbolRecord("LTYPE", "AcDbLinetypeTableRecord")
       .p(2, "CONTINUOUS").p(70, 0).p(3, "Solid line").p(72, 65).p(73, 0).n(40, 0.0);
     w.p(0, "ENDTAB");
@@ -337,7 +359,9 @@ export class DxfExporter {
     for (const layer of layers) {
       const aci = hexToAci(layer.material.color.getHex());
       w.symbolRecord("LAYER", "AcDbLayerTableRecord")
-        .p(2, layer.name).p(70, 0).p(62, aci).p(6, "CONTINUOUS");
+        .p(2, layer.name).p(70, 0).p(62, aci).p(6, "CONTINUOUS")
+        // R2000+ readers require a plot style (390); 370 = -3 is the default lineweight.
+        .p(370, -3).p(390, objects.normalPlotStyle);
     }
     w.p(0, "ENDTAB");
 
@@ -353,7 +377,11 @@ export class DxfExporter {
     w.symbolTable("APPID", 1);
     w.symbolRecord("APPID", "AcDbRegAppTableRecord").p(2, "ACAD").p(70, 0);
     w.p(0, "ENDTAB");
-    w.symbolTable("DIMSTYLE", 0).p(0, "ENDTAB");
+    w.symbolTable("DIMSTYLE", 1).p(100, "AcDbDimStyleTable").p(71, 0);
+    // DIMSTYLE records carry their handle in group 105 instead of 5.
+    w.p(0, "DIMSTYLE").p(105, w.handle()).p(100, "AcDbSymbolTableRecord")
+      .p(100, "AcDbDimStyleTableRecord").p(2, "STANDARD").p(70, 0);
+    w.p(0, "ENDTAB");
 
     const records = ["*Model_Space", "*Paper_Space", ...blockNames];
     w.symbolTable("BLOCK_RECORD", records.length);
@@ -430,9 +458,17 @@ export class DxfExporter {
     this._writeRawLine(w, -m,     dH + m, -m,     -m,     "0", 7);
   }
 
-  private _writeObjects(w: DxfWriter): void {
+  private _writeObjects(w: DxfWriter, h: DxfObjectHandles): void {
     w.p(0, "SECTION").p(2, "OBJECTS");
-    w.p(0, "DICTIONARY").p(5, w.handle()).p(330, 0).p(100, "AcDbDictionary").p(281, 1);
+    w.p(0, "DICTIONARY").p(5, h.root).p(330, 0).p(100, "AcDbDictionary").p(281, 1)
+      .p(3, "ACAD_GROUP").p(350, h.groups)
+      .p(3, "ACAD_PLOTSTYLENAME").p(350, h.plotStyles);
+    w.p(0, "DICTIONARY").p(5, h.groups).p(330, h.root).p(100, "AcDbDictionary").p(281, 1);
+    w.p(0, "ACDBDICTIONARYWDFLT").p(5, h.plotStyles).p(330, h.root)
+      .p(100, "AcDbDictionary").p(281, 1)
+      .p(3, "Normal").p(350, h.normalPlotStyle)
+      .p(100, "AcDbDictionaryWithDefault").p(340, h.normalPlotStyle);
+    w.p(0, "ACDBPLACEHOLDER").p(5, h.normalPlotStyle).p(330, h.plotStyles);
     w.p(0, "ENDSEC");
   }
 
