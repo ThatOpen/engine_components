@@ -50,8 +50,10 @@ export abstract class IDSFacet {
     model: FRAGS.FragmentsModel,
     key: string,
     config?: Parameters<FRAGS.FragmentsModel["getItemsData"]>[1],
+    localIds?: number[],
   ) {
-    const fetch = () => model.getItemsData([...items[modelId]], config);
+    const fetch = () =>
+      model.getItemsData(localIds ?? [...items[modelId]], config);
     const shared = sharedItemsData.get(items);
     if (!shared) return fetch();
     const fullKey = `${key}:${modelId}`;
