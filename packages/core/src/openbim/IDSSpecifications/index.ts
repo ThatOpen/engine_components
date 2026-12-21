@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Enable traversal and evaluation of partOf facets. Off by default. */
+  enablePartOf = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
