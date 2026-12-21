@@ -20,9 +20,9 @@ export const getParameterXML = (
   }
 
   if (parameter.type === "pattern") {
-    const value = parameter.parameter;
+    const patterns = [parameter.parameter, ...(parameter.alternatives ?? [])];
     parameterXML = `<xs:restriction base="xs:string">
-      <xs:pattern value="${XML.escape(value)}" />
+      ${patterns.map((pattern) => `<xs:pattern value="${XML.escape(pattern)}" />`).join("\n")}
     </xs:restriction>`;
   }
 

@@ -2,14 +2,18 @@ import { Components } from "../../../../core/Components";
 import { IDSFacet, IDSMaterial } from "../facets";
 import { getParameterValue } from "./parameter";
 
-export const createMaterialFacets = (components: Components, elements: any) => {
+export const createMaterialFacets = (
+  components: Components,
+  elements: any,
+  patternAlternatives = false,
+) => {
   const facets: IDSFacet[] = [];
 
   for (const element of elements) {
     const facet = new IDSMaterial(components);
     if (element.cardinality) facet.cardinality = element.cardinality;
 
-    const value = getParameterValue(element.value);
+    const value = getParameterValue(element.value, patternAlternatives);
     if (value?.type === "enumeration" && Array.isArray(value.parameter)) {
       value.parameter = value.parameter.map(String);
     }

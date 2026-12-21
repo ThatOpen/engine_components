@@ -113,8 +113,13 @@ export abstract class IDSFacet {
 
     if (facetParameter.type === "pattern") {
       // XSD patterns match the whole value, not a substring.
-      const regex = new RegExp(`^(?:${facetParameter.parameter})$`);
-      pass = regex.test(String(value));
+      const patterns = [
+        facetParameter.parameter,
+        ...(facetParameter.alternatives ?? []),
+      ];
+      pass = patterns.some((pattern) =>
+        new RegExp(`^(?:${pattern})$`).test(String(value)),
+      );
     }
 
     if (facetParameter.type === "length") {
