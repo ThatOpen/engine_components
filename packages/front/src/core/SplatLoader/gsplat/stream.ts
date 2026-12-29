@@ -666,6 +666,7 @@ export class GSplatStream implements ISplatRenderer {
             {
               type: "decode",
               file,
+              version: r.version,
               count: r.count,
               mins: r.mins,
               maxs: r.maxs,

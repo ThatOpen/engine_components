@@ -106,6 +106,7 @@ async function decodeWebpRGBA(bytes: ArrayBuffer): Promise<{ data: Uint8Array; w
 // fetcher / requestManager keeps working) and the heavy per-splat decode is handed to the decode
 // worker (see decode-worker-src.ts). The buffers are meant to be TRANSFERRED into the worker.
 export interface SOGChunkRaw {
+  version: 2 | 3;                 // quats + opacity are encoded differently in each
   count: number;
   mins: [number, number, number];
   maxs: [number, number, number];
@@ -126,6 +127,12 @@ export async function fetchSOGChunkRaw(
 ): Promise<SOGChunkRaw> {
   const get = fetcher ?? ((u: string) => fetch(u));
   const meta = await (await get(`${baseUrl}/meta.json`)).json();
+  const version = meta.version;
+  if (version !== 2 && version !== 3) {
+    throw new Error(
+      `[SplatLoader] unsupported SOG version ${version} at ${baseUrl}/meta.json (supported: 2, 3)`,
+    );
+  }
   const count: number = meta.count;
 
   const mFiles = toArr(meta.means.files), sFiles = toArr(meta.scales.files);
@@ -138,6 +145,7 @@ export async function fetchSOGChunkRaw(
 
   const mins = toArr(meta.means.mins), maxs = toArr(meta.means.maxs);
   return {
+    version,
     count,
     mins: [mins[0], mins[1], mins[2]],
     maxs: [maxs[0], maxs[1], maxs[2]],
@@ -189,23 +197,34 @@ export async function loadSOGChunkData(
     scales[i * 3 + 1] = Math.exp(scalesCodebook[Math.round(sc[o + 1])]);
     scales[i * 3 + 2] = Math.exp(scalesCodebook[Math.round(sc[o + 2])]);
 
-    // quats: largest-component mode in alpha; reconstruct (x,y,z,w) then Y-up flip.
-    const a = (qd[o] / 255 - 0.5) * S2, b = (qd[o + 1] / 255 - 0.5) * S2, c = (qd[o + 2] / 255 - 0.5) * S2;
-    const dd = Math.sqrt(Math.max(0, 1 - (a * a + b * b + c * c)));
-    const mode = Math.round((qd[o + 3] / 255) * 255) - 252; // 0..3
+    // quats → (x,y,z,w), then Y-up flip.
     let qx: number, qy: number, qz: number, qw: number;
-    if (mode === 0) { qx = a; qy = b; qz = c; qw = dd; }
-    else if (mode === 1) { qx = dd; qy = b; qz = c; qw = a; }
-    else if (mode === 2) { qx = b; qy = dd; qz = c; qw = a; }
-    else { qx = b; qy = c; qz = dd; qw = a; }
+    if (raw.version === 3) {
+      // exponential map in RGB: axis * half-angle, scaled so a half-turn has length 1.
+      const ex = (qd[o] - 128) / 127, ey = (qd[o + 1] - 128) / 127, ez = (qd[o + 2] - 128) / 127;
+      const len = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      const half = len * Math.PI / 2;
+      const k = len > 0 ? Math.sin(half) / len : 0;
+      qx = ex * k; qy = ey * k; qz = ez * k; qw = Math.cos(half);
+    } else {
+      // smallest-three, largest-component mode in alpha.
+      const a = (qd[o] / 255 - 0.5) * S2, b = (qd[o + 1] / 255 - 0.5) * S2, c = (qd[o + 2] / 255 - 0.5) * S2;
+      const dd = Math.sqrt(Math.max(0, 1 - (a * a + b * b + c * c)));
+      const mode = Math.round((qd[o + 3] / 255) * 255) - 252; // 0..3
+      if (mode === 0) { qx = a; qy = b; qz = c; qw = dd; }
+      else if (mode === 1) { qx = dd; qy = b; qz = c; qw = a; }
+      else if (mode === 2) { qx = b; qy = dd; qz = c; qw = a; }
+      else { qx = b; qy = c; qz = dd; qw = a; }
+    }
     // Y-up flip: (qx,qy,qz,qw) → (qw, -qz, qy, -qx).
     quats[i * 4] = qw; quats[i * 4 + 1] = -qz; quats[i * 4 + 2] = qy; quats[i * 4 + 3] = -qx;
 
-    // color: sh0 codebook DC term → rgb, alpha straight from byte.
+    // color: sh0 codebook DC term → rgb. Alpha is linear in version 2; version 3 stores its square
+    // root with byte 204 = 1, and we don't draw opacity above 1.
     colors[i * 4] = unitClamp(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[o])]);
     colors[i * 4 + 1] = unitClamp(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[o + 1])]);
     colors[i * 4 + 2] = unitClamp(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[o + 2])]);
-    colors[i * 4 + 3] = c0[o + 3] / 255;
+    colors[i * 4 + 3] = raw.version === 3 ? Math.min(1, (c0[o + 3] / 204) ** 2) : c0[o + 3] / 255;
   }
 
   return { count, centers, scales, quats, colors };

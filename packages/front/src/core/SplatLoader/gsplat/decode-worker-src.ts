@@ -177,7 +177,7 @@ function postDecoded(file, count, o, hasSh) {
 
 // SOG node: 5 WebP images + codebooks → per-splat (pre-flip) → emitSlab.
 async function decodeSOG(m) {
-  const { file, count, mins, maxs, scalesCodebook, sh0Codebook, webp } = m;
+  const { file, version, count, mins, maxs, scalesCodebook, sh0Codebook, webp } = m;
   const [loImg, hiImg, scImg, qImg, cImg] = await Promise.all([
     decodeWebpRGBA(webp.meansL), decodeWebpRGBA(webp.meansU),
     decodeWebpRGBA(webp.scales), decodeWebpRGBA(webp.quats), decodeWebpRGBA(webp.sh0),
@@ -199,20 +199,31 @@ async function decodeSOG(m) {
     const sx = Math.exp(scalesCodebook[Math.round(sc[p])]);
     const sy = Math.exp(scalesCodebook[Math.round(sc[p + 1])]);
     const sz = Math.exp(scalesCodebook[Math.round(sc[p + 2])]);
-    // quats: largest-component mode in alpha; reconstruct (x,y,z,w) (pre-flip).
-    const a = (qd[p] / 255 - 0.5) * S2, b = (qd[p + 1] / 255 - 0.5) * S2, c = (qd[p + 2] / 255 - 0.5) * S2;
-    const dd = Math.sqrt(Math.max(0, 1 - (a * a + b * b + c * c)));
-    const mode = Math.round((qd[p + 3] / 255) * 255) - 252; // 0..3
+    // quats → (x,y,z,w) (pre-flip).
     let qx, qy, qz, qw;
-    if (mode === 0) { qx = a; qy = b; qz = c; qw = dd; }
-    else if (mode === 1) { qx = dd; qy = b; qz = c; qw = a; }
-    else if (mode === 2) { qx = b; qy = dd; qz = c; qw = a; }
-    else { qx = b; qy = c; qz = dd; qw = a; }
-    // color: sh0 codebook DC term → rgb (0..1), alpha straight from byte (0..1).
+    if (version === 3) {
+      // exponential map in RGB: axis * half-angle, scaled so a half-turn has length 1.
+      const ex = (qd[p] - 128) / 127, ey = (qd[p + 1] - 128) / 127, ez = (qd[p + 2] - 128) / 127;
+      const len = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      const half = len * Math.PI / 2;
+      const k = len > 0 ? Math.sin(half) / len : 0;
+      qx = ex * k; qy = ey * k; qz = ez * k; qw = Math.cos(half);
+    } else {
+      // smallest-three, largest-component mode in alpha.
+      const a = (qd[p] / 255 - 0.5) * S2, b = (qd[p + 1] / 255 - 0.5) * S2, c = (qd[p + 2] / 255 - 0.5) * S2;
+      const dd = Math.sqrt(Math.max(0, 1 - (a * a + b * b + c * c)));
+      const mode = Math.round((qd[p + 3] / 255) * 255) - 252; // 0..3
+      if (mode === 0) { qx = a; qy = b; qz = c; qw = dd; }
+      else if (mode === 1) { qx = dd; qy = b; qz = c; qw = a; }
+      else if (mode === 2) { qx = b; qy = dd; qz = c; qw = a; }
+      else { qx = b; qy = c; qz = dd; qw = a; }
+    }
+    // color: sh0 codebook DC term → rgb (0..1). Alpha is linear in version 2; version 3 stores its
+    // square root with byte 204 = 1, and we don't draw opacity above 1.
     const r = clamp01(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[p])]);
     const g = clamp01(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[p + 1])]);
     const bl = clamp01(0.5 + SH_C0_SOG * sh0Codebook[Math.round(c0[p + 2])]);
-    const al = c0[p + 3] / 255;
+    const al = version === 3 ? Math.min(1, (c0[p + 3] / 204) ** 2) : c0[p + 3] / 255;
     emitSlab(o, i, cx, cy, cz, sx, sy, sz, qx, qy, qz, qw, r, g, bl, al);
   }
   postDecoded(file, count, o, false);
