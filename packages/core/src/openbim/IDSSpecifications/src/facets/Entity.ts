@@ -11,6 +11,14 @@ import {
 import { ModelIdMapUtils } from "../../../../utils";
 import { XML } from "../../../../utils/xml";
 
+import { IDSSpecifications } from "../..";
+import { IDS_IFC2X3_MAPPING } from "./entity-mapping";
+
+const mappingRelations = {
+  IsTypedBy: { attributes: true, relations: false },
+  IsDefinedBy: { attributes: true, relations: false },
+};
+
 // https://github.com/buildingSMART/IDS/blob/development/Documentation/UserManual/entity-facet.md
 
 export class IDSEntity extends IDSFacet {
@@ -40,6 +48,10 @@ export class IDSEntity extends IDSFacet {
   }
 
   async getEntities(modelIds: RegExp[], collector: ModelIdMap) {
+    if (this._components.get(IDSSpecifications).enableIfc2x3EntityMapping) {
+      await this.getEntitiesWithMapping(modelIds, collector);
+      return;
+    }
     const fragments = this._components.get(FragmentsManager);
     const modelCategories = new Map<string, string[]>();
 
@@ -103,6 +115,85 @@ export class IDSEntity extends IDSFacet {
     }
   }
 
+  private async getEntitiesWithMapping(
+    modelIds: RegExp[],
+    collector: ModelIdMap,
+  ) {
+    for (const [modelId, model] of this._components.get(FragmentsManager)
+      .list) {
+      if (
+        !modelIds.some((pattern) => {
+          pattern.lastIndex = 0;
+          return pattern.test(modelId);
+        })
+      )
+        continue;
+
+      const mapped = String((await model.getMetadata()).schema).startsWith(
+        "IFC2X3",
+      );
+      const candidates = new Set<string>();
+      for (const category of await model.getCategories()) {
+        if (await this.evalName(category)) candidates.add(category);
+      }
+      if (mapped) {
+        for (const [entity, [category]] of Object.entries(IDS_IFC2X3_MAPPING)) {
+          if (await this.evalName(entity)) candidates.add(category);
+        }
+      }
+      if (!candidates.size) continue;
+      const ids = Object.values(
+        await model.getItemsOfCategories(
+          [...candidates].map((category) => new RegExp(`^${category}$`)),
+        ),
+      ).flat();
+      if (!mapped && !this.predefinedType) {
+        ModelIdMapUtils.append(collector, modelId, ...ids);
+        continue;
+      }
+
+      for (let offset = 0; offset < ids.length; offset += 5_000) {
+        const batch = await model.getItemsData(
+          ids.slice(offset, offset + 5_000),
+          mapped ? { relations: mappingRelations } : undefined,
+        );
+        for (const item of batch) {
+          if (!item._localId || !("value" in item._localId)) continue;
+          if (!item._category || !("value" in item._category)) continue;
+          const name = this.getMappedName(item, mapped);
+          if (!(await this.evalName(name))) continue;
+          if (
+            this.predefinedType &&
+            !(await this.evalPredefinedType(modelId, item))
+          )
+            continue;
+          const id = item._localId.value;
+          if (typeof id === "number")
+            (collector[modelId] ??= new Set()).add(id);
+        }
+      }
+    }
+  }
+
+  private getMappedName(item: FRAGS.ItemData, mapped: boolean) {
+    const category =
+      "value" in item._category ? String(item._category.value) : "";
+    if (!mapped) return category;
+    const types = [
+      ...(Array.isArray(item.IsTypedBy) ? item.IsTypedBy : []),
+      ...(Array.isArray(item.IsDefinedBy) ? item.IsDefinedBy : []),
+    ];
+    const pair = Object.entries(IDS_IFC2X3_MAPPING).find(
+      ([, [occurrence, type]]) =>
+        occurrence === category &&
+        types.some(
+          ({ _category }) =>
+            _category && "value" in _category && _category.value === type,
+        ),
+    );
+    return pair?.[0] ?? category;
+  }
+
   async test(
     items: ModelIdMap,
     collector: ModelIdDataMap<IDSItemCheckResult>,
@@ -113,11 +204,15 @@ export class IDSEntity extends IDSFacet {
       const model = fragments.list.get(modelId);
       if (!model) continue;
 
+      const mapped =
+        this._components.get(IDSSpecifications).enableIfc2x3EntityMapping &&
+        String((await model.getMetadata()).schema).startsWith("IFC2X3");
       const data = await this.getSharedItemsData(
         items,
         modelId,
         model,
-        "attributes",
+        mapped ? "entity-types" : "attributes",
+        mapped ? { relations: mappingRelations } : undefined,
       );
       for (const item of data) {
         if (!("value" in item._category)) continue;
@@ -128,7 +223,10 @@ export class IDSEntity extends IDSFacet {
           config.skipIfFails,
         );
         if (!checks) continue;
-        await this.evalName(item._category.value, checks);
+        await this.evalName(
+          mapped ? this.getMappedName(item, true) : item._category.value,
+          checks,
+        );
         await this.evalPredefinedType(modelId, item, checks);
       }
     }
