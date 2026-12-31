@@ -1,3 +1,5 @@
+import type { FragmentsModel, ItemData } from "@thatopen/fragments";
+import { IDSSpecifications } from "../..";
 import { IDSFacetParameter, IDSItemCheckResult } from "../types";
 import { Components } from "../../../../core/Components";
 import { IDSFacet } from "./Facet";
@@ -8,6 +10,8 @@ import {
   ModelIdMap,
 } from "../../../../fragments";
 import { XML } from "../../../../utils/xml";
+
+const batchSize = 5_000;
 
 // https://github.com/buildingSMART/IDS/blob/development/Documentation/UserManual/attribute-facet.md
 
@@ -37,44 +41,122 @@ export class IDSAttribute extends IDSFacet {
 </attribute>`;
   }
 
-  // This can be very ineficcient as we do not have an easy way to get an entity based on an attribute
-  // Right now, all entities must be iterated.
-  // When the new IfcEntitiesFinder comes, this can become easier.
-  // This may be greatly increase in performance if the applicability has any of the other facets and this is applied the latest
-  async getEntities() {}
-  // async getEntities(
-  //   model: FRAGS.FragmentsGroup,
-  //   collector: FRAGS.IfcProperties = {},
-  // ) {
-  //   return [];
-  //   // for (const expressID in model) {
-  //   //   if (collector[expressID]) continue;
-  //   //   const entity = model[expressID];
-  //   //   // Check if the attribute exists
-  //   //   const attribute = entity[this.name];
-  //   //   const attributeExists = !!attribute;
-  //   //   // Check if the attribute value matches
-  //   //   let valueMatches = true;
-  //   //   if (attributeExists && this.value && this.value.value) {
-  //   //     if (this.value.type === "simpleValue") {
-  //   //       valueMatches = attribute.value === this.value.value;
-  //   //     }
-  //   //     if (this.value.type === "restriction") {
-  //   //       const regex = new RegExp(this.value.value);
-  //   //       valueMatches = regex.test(attribute.value);
-  //   //     }
-  //   //   }
-  //   //   if (attributeExists && valueMatches) {
-  //   //     collector[entity.expressID] = entity;
-  //   //   }
-  //   // }
-  // }
+  private evaluate(item: ItemData) {
+    // GlobalId is retained by Fragments as _guid. Internal metadata is not
+    // an IFC attribute and must never satisfy a name restriction.
+    const attributes = { ...item, GlobalId: item._guid };
+    const names = Object.keys(attributes).filter(
+      (name) =>
+        !name.startsWith("_") &&
+        this.evalRequirement(name, this.name, "Name", undefined, "required"),
+    );
+    let present = false;
+    let matches = false;
+    let actual: string | number | boolean | null = null;
+    for (const name of names) {
+      const attribute = attributes[name as keyof typeof attributes];
+      if (attribute == null) continue;
+      if (Array.isArray(attribute)) {
+        if (attribute.length) {
+          present = true;
+          if (!this.value) matches = true;
+        }
+        continue;
+      }
+      const value = attribute.value;
+      if (value === null || value === undefined) continue;
+      present = true;
+      if (typeof value === "string" && !value.trim()) continue;
+      if (Array.isArray(value)) {
+        if (value.length && !this.value) matches = true;
+        continue;
+      }
+      actual = value;
+      if (
+        !this.value ||
+        this.evalRequirement(value, this.value, "Value", undefined, "required")
+      )
+        matches = true;
+    }
+    return { present, matches, actual };
+  }
 
-  // https://github.com/buildingSMART/IDS/tree/development/Documentation/ImplementersDocumentation/TestCases/attribute
-  // Test cases from buildingSMART repo have been tested and they all match with the expected result
-  // All invalid cases have been treated as failures
-  // FragmentsGroup do not hold some of the entities used in the tests
+  private async *readBatches(model: FragmentsModel, ids: number[]) {
+    for (let offset = 0; offset < ids.length; offset += batchSize) {
+      yield model.getItemsData(ids.slice(offset, offset + batchSize), {
+        attributesDefault: true,
+        relationsDefault: { attributes: true, relations: false },
+      });
+    }
+  }
+
+  async getEntities(modelIds: RegExp[], collector: ModelIdMap) {
+    if (!this._components.get(IDSSpecifications).enableAttributeEvaluation)
+      return;
+    const fragments = this._components.get(FragmentsManager);
+    for (const [modelId, model] of fragments.list) {
+      if (
+        !modelIds.some((pattern) => {
+          pattern.lastIndex = 0;
+          return pattern.test(modelId);
+        })
+      )
+        continue;
+
+      const ids = Object.values(
+        await model.getItemsOfCategories([/.*/]),
+      ).flat();
+      for await (const batch of this.readBatches(model, ids)) {
+        for (const item of batch) {
+          const id = Array.isArray(item._localId)
+            ? undefined
+            : item._localId?.value;
+          if (typeof id !== "number" || !this.evaluate(item).matches) continue;
+          (collector[modelId] ??= new Set()).add(id);
+        }
+      }
+    }
+  }
+
   async test(
+    items: ModelIdMap,
+    collector: ModelIdDataMap<IDSItemCheckResult>,
+    config: { skipIfFails: boolean } = { skipIfFails: true },
+  ) {
+    if (!this._components.get(IDSSpecifications).enableAttributeEvaluation) {
+      await this.testLegacy(items, collector, config);
+      return;
+    }
+
+    const fragments = this._components.get(FragmentsManager);
+    for (const [modelId, ids] of Object.entries(items)) {
+      const model = fragments.list.get(modelId);
+      if (!model) continue;
+      for await (const batch of this.readBatches(model, [...ids])) {
+        for (const item of batch) {
+          const checks = this.getItemChecks(
+            collector,
+            modelId,
+            item,
+            config.skipIfFails,
+          );
+          if (!checks) continue;
+          const { present, matches, actual } = this.evaluate(item);
+          let pass = matches;
+          if (this.cardinality === "prohibited") pass = !matches;
+          if (this.cardinality === "optional" && !present) pass = true;
+          checks.push({
+            parameter: this.value ? "Value" : "Name",
+            currentValue: actual,
+            requiredValue: this.value ?? this.name,
+            pass,
+          });
+        }
+      }
+    }
+  }
+
+  private async testLegacy(
     items: ModelIdMap,
     collector: ModelIdDataMap<IDSItemCheckResult>,
     config: { skipIfFails: boolean } = { skipIfFails: true },
