@@ -11,6 +11,17 @@ import {
 import { ModelIdMapUtils } from "../../../../utils";
 import { XML } from "../../../../utils/xml";
 
+import { IDSSpecifications } from "../..";
+import { idsUnitConverter } from "./units";
+
+type ConvertUnit = Awaited<ReturnType<typeof idsUnitConverter>>;
+
+const propertyUnitRelations = {
+  Unit: { attributes: true, relations: false },
+  DefiningUnit: { attributes: true, relations: false },
+  DefinedUnit: { attributes: true, relations: false },
+};
+
 // https://github.com/buildingSMART/IDS/blob/development/Documentation/UserManual/property-facet.md
 
 export class IDSProperty extends IDSFacet {
@@ -69,6 +80,10 @@ export class IDSProperty extends IDSFacet {
       ]);
       const localIds = Object.values(items).flat();
       if (localIds.length === 0) continue;
+      const normalize =
+        this.value &&
+        this._components.get(IDSSpecifications).normalizePropertyUnits;
+      const convert = normalize ? await idsUnitConverter(model) : undefined;
       // Fragments renamed this relation from "DefinesOcurrence" to
       // "DefinesOccurrence" in its 3.4 schema, but relation names are stored
       // as data inside each .frag file, so files exported before the rename
@@ -76,7 +91,14 @@ export class IDSProperty extends IDSFacet {
       // the file is simply ignored.
       const data = await model.getItemsData(localIds, {
         relations: {
-          HasProperties: { attributes: true, relations: false },
+          HasProperties: { attributes: true, relations: Boolean(normalize) },
+          ...(normalize
+            ? {
+                ...propertyUnitRelations,
+                Quantities: { attributes: true, relations: true },
+                PartOfPset: { attributes: false, relations: false },
+              }
+            : {}),
           DefinesOccurrence: { attributes: true, relations: false },
           DefinesOcurrence: { attributes: true, relations: false },
         },
@@ -138,7 +160,9 @@ export class IDSProperty extends IDSFacet {
 
           if (!propNameMatches) continue;
 
-          if (this.value) {
+          if (convert) {
+            if (!this.evalValue(prop, undefined, convert)) continue;
+          } else if (this.value) {
             const valueKey = keys.find((key) => /Value/.test(key));
             if (!valueKey) continue;
             const attribute = prop[valueKey];
@@ -291,13 +315,25 @@ export class IDSProperty extends IDSFacet {
     for (const modelId of Object.keys(items)) {
       const model = fragments.list.get(modelId);
       if (!model) continue;
+      const normalize =
+        this._components.get(IDSSpecifications).normalizePropertyUnits;
+      const convert =
+        normalize && this.value
+          ? await this.getSharedData(
+              items,
+              modelId,
+              "property-unit-converter",
+              () => idsUnitConverter(model),
+            )
+          : undefined;
       const data = await this.getSharedItemsData(
         items,
         modelId,
         model,
-        "psets",
+        normalize ? "psets-units" : "psets",
         {
           relations: {
+            ...(normalize ? propertyUnitRelations : {}),
             IsDefinedBy: { attributes: true, relations: true },
             IsTypedBy: { attributes: true, relations: false },
             HasPropertySets: { attributes: true, relations: true },
@@ -330,7 +366,7 @@ export class IDSProperty extends IDSFacet {
         // if it were required instead, the checker tool must not log an
         // error", IDS developer guide).
         const facetChecks: IDSCheck[] = [];
-        const present = await this.evalFacet(item, facetChecks);
+        const present = await this.evalFacet(item, facetChecks, convert);
         const matches =
           facetChecks.length > 0 && facetChecks.every(({ pass }) => pass);
 
@@ -360,7 +396,11 @@ export class IDSProperty extends IDSFacet {
    * required facet, and returns whether a property with the required set and
    * name is present at all.
    */
-  private async evalFacet(item: FRAGS.ItemData, checks: IDSCheck[]) {
+  private async evalFacet(
+    item: FRAGS.ItemData,
+    checks: IDSCheck[],
+    convert?: ConvertUnit,
+  ) {
     const sets = await this.getPsets(item);
     const matchingSets = sets.filter((set) => {
       if (!(set.Name && "value" in set.Name)) return false;
@@ -444,7 +484,7 @@ export class IDSProperty extends IDSFacet {
 
       present = true;
       for (const item of matchingProps) {
-        this.evalValue(item, checks);
+        this.evalValue(item, checks, convert);
         this.evalDataType(item, checks);
         this.evalURI();
       }
@@ -487,10 +527,25 @@ export class IDSProperty extends IDSFacet {
 
   // IDS: a property with several values (list, bounded, enumerated, table)
   // matches when any one of them does.
-  private getValues(item: FRAGS.ItemData) {
-    return this.getValueAttrs(item).flatMap((attr) =>
-      Array.isArray(attr.value) ? attr.value : [attr.value],
-    ) as (string | number | boolean)[];
+  private getValues(item: FRAGS.ItemData, convert?: ConvertUnit) {
+    if (!convert) {
+      return this.getValueAttrs(item).flatMap((attr) =>
+        Array.isArray(attr.value) ? attr.value : [attr.value],
+      ) as (string | number | boolean)[];
+    }
+
+    return Object.entries(item).flatMap(([name, attribute]) => {
+      if (!/Values?$/.test(name) || !attribute || Array.isArray(attribute))
+        return [];
+      const values = Array.isArray(attribute.value)
+        ? attribute.value
+        : [attribute.value];
+      return values
+        .filter((value) => value !== null && value !== undefined)
+        .map((value) =>
+          convert(value, attribute.type as string | undefined, item, name),
+        );
+    }) as (string | number | boolean)[];
   }
 
   private getTypePsets(item: FRAGS.ItemData) {
@@ -574,9 +629,12 @@ export class IDSProperty extends IDSFacet {
     return sets;
   }
 
-  // TODO: Work must to be done to convert numerical value units to IDS-nominated standard units https://github.com/buildingSMART/IDS/blob/development/Documentation/UserManual/units.md
-  private evalValue(item: FRAGS.ItemData, checks?: IDSCheck[]) {
-    const values = this.getValues(item);
+  private evalValue(
+    item: FRAGS.ItemData,
+    checks?: IDSCheck[],
+    convert?: ConvertUnit,
+  ) {
+    const values = this.getValues(item, convert);
 
     if (this.value) {
       const facetValue = this.value;
