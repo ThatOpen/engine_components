@@ -27,7 +27,7 @@
     "url": "git+https://github.com/ThatOpen/engine_components/tree/main/packages/components-front.git"
   },
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite",
     "build": "tsc --p ./tsconfig-build.json && vite build",
     "prepublishOnly": "yarn build",
     "publish-repo": "npm publish"
