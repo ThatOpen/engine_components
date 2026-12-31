@@ -8,7 +8,7 @@
     "Pablo Aguilar (https://github.com/pabloaguilarv"
   ],
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite",
     "build-core": "yarn workspace @thatopen/components build",
     "build-front": "yarn workspace @thatopen/components-front build",
     "build-libraries": "yarn build-core && yarn build-front",
