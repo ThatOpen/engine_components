@@ -36,7 +36,11 @@ export class IDSSpecification implements IDSSpecificationData {
    * (prohibited, no match may exist at all). Any other combination isn't
    * valid per spec, and returns `null`.
    */
-  get applicabilityCardinality(): "required" | "optional" | "prohibited" | null {
+  get applicabilityCardinality():
+    | "required"
+    | "optional"
+    | "prohibited"
+    | null {
     const { applicabilityMinOccurs: min, applicabilityMaxOccurs: max } = this;
     if (min === 1 && max === "unbounded") return "required";
     if (min === 0 && max === "unbounded") return "optional";
@@ -82,7 +86,8 @@ export class IDSSpecification implements IDSSpecificationData {
     config: { skipIfFails: boolean } = { skipIfFails: true },
   ) {
     // Nothing to test: skip collecting the applicable elements, as before.
-    if (this.requirements.size === 0) return new FRAGS.DataMap() as IDSCheckResult;
+    if (this.requirements.size === 0)
+      return new FRAGS.DataMap() as IDSCheckResult;
     return (await this.run(modelIds, config)).result;
   }
 
@@ -95,12 +100,42 @@ export class IDSSpecification implements IDSSpecificationData {
    *
    * @returns `pass` is the specification-level verdict, `applicable` the number
    * of applicable elements, and `result` the same per-element result as {@link test}.
+   * Set `includeItems: true` to also receive the applicable IDs by model,
+   * even when a prohibited specification skips its requirements. Use
+   * `orderedRequirements: true` to record checks in document order.
    */
   async verify(
     modelIds: RegExp[],
-    config: { skipIfFails: boolean } = { skipIfFails: true },
+    config?: { skipIfFails: boolean },
+  ): Promise<{ pass: boolean; applicable: number; result: IDSCheckResult }>;
+  // eslint-disable-next-line no-dupe-class-members -- TypeScript overload
+  async verify(
+    modelIds: RegExp[],
+    config: {
+      skipIfFails: boolean;
+      includeItems: true;
+      orderedRequirements?: boolean;
+    },
+  ): Promise<{
+    pass: boolean;
+    applicable: number;
+    result: IDSCheckResult;
+    items: ModelIdMap;
+  }>;
+  // eslint-disable-next-line no-dupe-class-members -- TypeScript overload
+  async verify(
+    modelIds: RegExp[],
+    config: {
+      skipIfFails: boolean;
+      includeItems?: boolean;
+      orderedRequirements?: boolean;
+    } = { skipIfFails: true },
   ) {
-    const { result, applicable } = await this.run(modelIds, config, true);
+    const { result, applicable, entities } = await this.run(
+      modelIds,
+      config,
+      true,
+    );
     const max =
       this.applicabilityMaxOccurs === "unbounded"
         ? Infinity
@@ -111,12 +146,14 @@ export class IDSSpecification implements IDSSpecificationData {
         for (const item of items.values()) if (!item.pass) pass = false;
       }
     }
-    return { pass, applicable, result };
+    return config.includeItems
+      ? { pass, applicable, result, items: entities }
+      : { pass, applicable, result };
   }
 
   private async run(
     modelIds: RegExp[],
-    config: { skipIfFails: boolean },
+    config: { skipIfFails: boolean; orderedRequirements?: boolean },
     skipProhibitedRequirements = false,
   ) {
     const result: IDSCheckResult = new FRAGS.DataMap();
@@ -142,25 +179,32 @@ export class IDSSpecification implements IDSSpecificationData {
     for (const ids of Object.values(entities)) applicable += ids.size;
 
     if (
+      applicable === 0 ||
       this.requirements.size === 0 ||
       (skipProhibitedRequirements && this.applicabilityMaxOccurs === 0)
     ) {
-      return { result, applicable };
+      return { result, applicable, entities };
     }
 
     // Test applicable elements against requirements. They test the same
     // items, so they share one fetch of each kind of item data.
     IDSFacet.startSharedItemsData(entities);
     try {
-      const requirementPromises = [];
-      for (const requirement of this.requirements) {
-        requirementPromises.push(requirement.test(entities, result, config));
+      if (config.orderedRequirements) {
+        for (const requirement of this.requirements) {
+          await requirement.test(entities, result, config);
+        }
+      } else {
+        const requirementPromises = [];
+        for (const requirement of this.requirements) {
+          requirementPromises.push(requirement.test(entities, result, config));
+        }
+        await Promise.all(requirementPromises);
       }
-      await Promise.all(requirementPromises);
     } finally {
       IDSFacet.endSharedItemsData(entities);
     }
-    return { result, applicable };
+    return { result, applicable, entities };
   }
 
   /**
