@@ -2,14 +2,22 @@ import { Components } from "../../../../core/Components";
 import { IDSFacet, IDSPartOf } from "../facets";
 import { getParameterValue } from "./parameter";
 
-export const createPartOfFacets = (components: Components, elements: any) => {
+export const createPartOfFacets = (
+  components: Components,
+  elements: any,
+  patternAlternatives = false,
+) => {
   const facets: IDSFacet[] = [];
   for (const element of elements) {
-    const entityName = getParameterValue(element.entity.name);
+    const entityName = getParameterValue(
+      element.entity.name,
+      patternAlternatives,
+    );
     if (!entityName) continue;
 
     const entityPredefinedType = getParameterValue(
       element.entity.predefinedType,
+      patternAlternatives,
     );
 
     const facet = new IDSPartOf(components, {

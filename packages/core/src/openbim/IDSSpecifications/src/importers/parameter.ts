@@ -1,6 +1,9 @@
 import { IDSFacetParameter } from "../types";
 
-export const getParameterValue = (property: any) => {
+export const getParameterValue = (
+  property: any,
+  patternAlternatives = false,
+) => {
   if (!property) return undefined;
   const result: Partial<IDSFacetParameter> = {};
 
@@ -19,23 +22,27 @@ export const getParameterValue = (property: any) => {
         ? restriction.pattern[0]
         : restriction.pattern;
       result.parameter = patternItem?.value;
+      if (patternAlternatives && Array.isArray(restriction.pattern)) {
+        const [first, ...alternatives] = restriction.pattern.map(
+          ({ value }: { value: string }) => String(value),
+        );
+        Object.assign(result, { parameter: first, alternatives });
+      }
     }
     if ("enumeration" in restriction) {
       result.type = "enumeration";
       const enumItems = Array.isArray(restriction.enumeration)
         ? restriction.enumeration
         : [restriction.enumeration];
-      const enumeration = enumItems.map(
-        ({ value }: { value: string }) => {
-          if (restriction.base.includes("string")) return String(value);
-          if (
-            restriction.base.includes("integer") ||
-            restriction.base.includes("double")
-          )
-            return Number(value);
-          return value;
-        },
-      );
+      const enumeration = enumItems.map(({ value }: { value: string }) => {
+        if (restriction.base.includes("string")) return String(value);
+        if (
+          restriction.base.includes("integer") ||
+          restriction.base.includes("double")
+        )
+          return Number(value);
+        return value;
+      });
       result.parameter = enumeration;
     }
     if (
@@ -98,6 +105,9 @@ export const getParameterValue = (property: any) => {
     }
   }
 
+  if ("alternatives" in result && result.type !== "pattern") {
+    delete result.alternatives;
+  }
   if (result.parameter === undefined) return undefined;
   return result as IDSFacetParameter;
 };

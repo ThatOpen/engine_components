@@ -50,6 +50,8 @@ export interface IDSEnumerationParameter {
 export interface IDSPatternParameter {
   type: "pattern";
   parameter: string;
+  /** Additional alternatives after the first pattern in parameter. */
+  alternatives?: string[];
 }
 
 export interface IDSBoundsParameter {

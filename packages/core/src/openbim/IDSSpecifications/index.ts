@@ -57,6 +57,9 @@ export class IDSSpecifications extends Component {
    */
   strictApplicability = false;
 
+  /** Match any pattern in an xs:restriction and retain all on export. */
+  enablePatternAlternatives = false;
+
   constructor(components: Components) {
     super(components);
     components.add(IDSSpecifications.uuid, this);
@@ -149,30 +152,51 @@ export class IDSSpecifications extends Component {
                 ? facet[facetName]
                 : [facet[facetName]];
               if (facetName === "entity") {
-                const facets = createEntityFacets(this.components, elements);
+                const facets = createEntityFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 applicabilities.push(...facets);
               }
               if (facetName === "attribute") {
-                const facets = createAttributeFacets(this.components, elements);
+                const facets = createAttributeFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 applicabilities.push(...facets);
               }
               if (facetName === "material") {
-                const facets = createMaterialFacets(this.components, elements);
+                const facets = createMaterialFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 applicabilities.push(...facets);
               }
               if (facetName === "classification") {
                 const facets = createClassificationFacets(
                   this.components,
                   elements,
+                  this.enablePatternAlternatives,
                 );
                 applicabilities.push(...facets);
               }
               if (facetName === "property") {
-                const facets = createPropertyFacets(this.components, elements);
+                const facets = createPropertyFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 applicabilities.push(...facets);
               }
               if (facetName === "partOf") {
-                const facets = createPartOfFacets(this.components, elements);
+                const facets = createPartOfFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 applicabilities.push(...facets);
               }
             }
@@ -191,30 +215,51 @@ export class IDSSpecifications extends Component {
                 ? facet[facetName]
                 : [facet[facetName]];
               if (facetName === "entity") {
-                const facets = createEntityFacets(this.components, elements);
+                const facets = createEntityFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 reqs.push(...facets);
               }
               if (facetName === "attribute") {
-                const facets = createAttributeFacets(this.components, elements);
+                const facets = createAttributeFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 reqs.push(...facets);
               }
               if (facetName === "material") {
-                const facets = createMaterialFacets(this.components, elements);
+                const facets = createMaterialFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 reqs.push(...facets);
               }
               if (facetName === "classification") {
                 const facets = createClassificationFacets(
                   this.components,
                   elements,
+                  this.enablePatternAlternatives,
                 );
                 reqs.push(...facets);
               }
               if (facetName === "property") {
-                const facets = createPropertyFacets(this.components, elements);
+                const facets = createPropertyFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 reqs.push(...facets);
               }
               if (facetName === "partOf") {
-                const facets = createPartOfFacets(this.components, elements);
+                const facets = createPartOfFacets(
+                  this.components,
+                  elements,
+                  this.enablePatternAlternatives,
+                );
                 reqs.push(...facets);
               }
             }
