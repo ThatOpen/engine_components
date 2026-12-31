@@ -44,7 +44,37 @@ export class IDSSpecifications extends Component {
     trimValues: true,
   });
 
+  /**
+   * The parser `load` uses when `textValues` is on: IDS values stay text
+   * ("01" stays "01") and the facets compare them with the type of the
+   * model value.
+   */
+  static textXmlParser = new XMLParser({
+    allowBooleanAttributes: true,
+    attributeNamePrefix: "",
+    ignoreAttributes: false,
+    ignoreDeclaration: true,
+    ignorePiTags: true,
+    parseAttributeValue: false,
+    parseTagValue: false,
+    preserveOrder: false,
+    processEntities: true,
+    removeNSPrefix: true,
+    trimValues: true,
+  });
+
   IDSInfo?: IDSInfo;
+
+  /**
+   * When `true`, `load` keeps IDS values as text, as the IDS standard
+   * requires, and the loaded facets compare them with the type of the model
+   * value: text as written ("01" does not match "1"), numbers within the IDS
+   * tolerance (1e-6 relative plus 1e-6 absolute) and booleans as xs:boolean.
+   * Off by default so existing checks give the same results: then numeric
+   * looking values are parsed as numbers and compared exactly. Set it before
+   * calling `load`; it applies to the facets that call creates.
+   */
+  textValues = false;
 
   /**
    * When `true`, an element is applicable to a specification only if it
@@ -120,7 +150,10 @@ export class IDSSpecifications extends Component {
    */
   load(data: string) {
     const result: IDSSpecification[] = [];
-    const ids = IDSSpecifications.xmlParser.parse(data).ids;
+    const parser = this.textValues
+      ? IDSSpecifications.textXmlParser
+      : IDSSpecifications.xmlParser;
+    const ids = parser.parse(data).ids;
     const { specifications, info } = ids;
 
     this.IDSInfo = { ...info };
@@ -233,11 +266,23 @@ export class IDSSpecifications extends Component {
         // required/optional/prohibited semantics (see
         // IDSSpecification.applicabilityCardinality).
         const { minOccurs, maxOccurs } = applicability ?? {};
-        if (typeof minOccurs === "number") {
-          specification.applicabilityMinOccurs = minOccurs;
-        }
-        if (typeof maxOccurs === "number") {
-          specification.applicabilityMaxOccurs = maxOccurs;
+        // With textValues the parser keeps attributes as text ("0", "1",
+        // "unbounded"), so read the counts from either form.
+        const occurs = (value: unknown) => {
+          if (typeof value === "number") return value;
+          if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+            return Number(value);
+          }
+          return undefined;
+        };
+        const min = occurs(minOccurs);
+        const max = occurs(maxOccurs);
+        if (min !== undefined) specification.applicabilityMinOccurs = min;
+        if (max !== undefined) specification.applicabilityMaxOccurs = max;
+        if (this.textValues) {
+          for (const facet of [...applicabilities, ...reqs]) {
+            facet.textValues = true;
+          }
         }
         specification.applicability.add(...applicabilities);
         specification.requirements.add(...reqs);
