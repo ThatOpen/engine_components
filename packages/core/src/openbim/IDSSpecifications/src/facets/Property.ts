@@ -41,13 +41,15 @@ export class IDSProperty extends IDSFacet {
     const propertySetXML = getParameterXML("PropertySet", this.propertySet);
     const baseNameXML = getParameterXML("BaseName", this.baseName);
     const valueXML = getParameterXML("Value", this.value);
-    const dataTypeXML = this.dataType ? `dataType=${this.dataType}` : "";
+    const dataTypeXML = this.dataType
+      ? `dataType="${XML.escape(this.dataType)}"`
+      : "";
     let attributes = "";
     if (type === "requirement") {
       attributes += `cardinality="${this.cardinality}"`;
-      attributes += this.uri ? `uri=${this.uri}` : "";
+      attributes += this.uri ? ` uri="${XML.escape(this.uri)}"` : "";
       attributes += this.instructions
-        ? `instructions="${XML.escape(this.instructions)}"`
+        ? ` instructions="${XML.escape(this.instructions)}"`
         : "";
     }
     return `<property ${dataTypeXML} ${attributes}>
